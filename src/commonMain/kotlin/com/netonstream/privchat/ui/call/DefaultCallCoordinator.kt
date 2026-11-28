@@ -48,6 +48,8 @@ class DefaultCallCoordinator(
     private var peerSession: CallPeerSession? = null
     private var peerCallId: ULong? = null
     private var peerRecovery: Job? = null
+    private var sfuRecovery: Job? = null
+    private var sfuReconnectDeadline: Job? = null
     private var ringingDeadline: Job? = null
 
     init { require(heartbeatIntervalMs >= 1_000) }
@@ -276,6 +278,7 @@ class DefaultCallCoordinator(
         stopping += call.callId
         ringingDeadline?.cancel()
         stopPeer(call.callId)
+        stopSfuRecovery()
         heartbeat?.cancel()
         mutableState.value = state.value.copy(busy = true, joined = false, mediaConnected = false)
         try {
@@ -351,6 +354,7 @@ class DefaultCallCoordinator(
         if (!terminal && self.state == CallParticipantState.JOINED && !localInvite &&
             joining != call.callId && !(activeId == call.callId && state.value.joined)) {
             if (activeId == call.callId) {
+                stopSfuRecovery()
                 ringingDeadline?.cancel()
                 mutableState.value = idle()
             }
@@ -418,6 +422,7 @@ class DefaultCallCoordinator(
                 if (unchanged && old != null && active.calls.none { it.callId == old.callId }) {
                     stopping += old.callId
                     cancelMediaJoin(old.callId)
+                    stopSfuRecovery()
                     heartbeat?.cancel()
                     mutableState.value = idle()
                     detach(old.callId)
@@ -455,6 +460,7 @@ class DefaultCallCoordinator(
                     if (attempt < 2) delay(minOf(1_000L shl attempt, leaseMs / 20 * (attempt + 1)))
                 }
                 if (lastFailure != null) {
+                    if (sfuRecovery?.isActive == true) continue
                     if (currentCall(callId, ticket)) {
                         // finish cancels this heartbeat; dispatch cleanup in the host scope instead.
                         val failure = lastFailure
@@ -487,15 +493,27 @@ class DefaultCallCoordinator(
             }
             return
         }
+        if (sfuRecovery?.isActive == true) return
         if (type == "connected" || type == "reconnecting") {
             if (owner === this && ownedCall == callId) {
                 mutableState.value = state.value.copy(mediaConnected = type == "connected")
-                if (type == "connected") { peerRecovery?.cancel(); peerRecovery = null }
+                if (type == "connected") {
+                    peerRecovery?.cancel(); peerRecovery = null
+                    cancelSfuReconnectDeadline()
+                }
                 else if (peerCallId == callId) awaitPeerRecovery(callId, epoch)
+                else if (state.value.joined && state.value.call?.transport == CallTransport.LIVEKIT) {
+                    awaitSfuReconnect(callId, epoch)
+                }
             }
             return
         }
         if (type == "route") return // Never retain/log raw native statistics (candidate addresses may be sensitive).
+        if (type == "disconnected" && state.value.joined &&
+            state.value.call?.transport == CallTransport.LIVEKIT && owner === this && ownedCall == callId) {
+            recoverSfu(callId, epoch)
+            return
+        }
         if (type == "error" || type == "failed" || type == "disconnected") {
             val ticket = epoch
             val reason = if (peerCallId == callId) CallFailure.CONNECTION else CallFailure.MEDIA
@@ -512,7 +530,7 @@ class DefaultCallCoordinator(
                 if (!currentCall(callId, ticket) || callId in stopping) return@withLock
                 if (state.value.joined) {
                     if (!canConnect(callId, ticket) || owner !== this || ownedCall != callId) return@withLock
-                    action()
+                    if (sfuRecovery?.isActive != true) action()
                 } else if (!allowPending) return@withLock
                 if (currentCall(callId, ticket) && callId !in stopping) mutableState.value = update(state.value)
             }
@@ -542,6 +560,7 @@ class DefaultCallCoordinator(
         closed = true
         epoch++
         mediaJoinFlight?.job?.cancel()
+        stopSfuRecovery()
         heartbeat?.cancel()
         resync?.cancel()
         ringingDeadline?.cancel()
@@ -581,6 +600,7 @@ class DefaultCallCoordinator(
         // Local presentation deadline only: retain the authoritative snapshot and send no mutation.
         heartbeat?.cancel()
         stopPeer(callId)
+        stopSfuRecovery()
         cancelMediaJoin(callId)
         mutableState.value = idle()
         revision++
@@ -595,6 +615,83 @@ class DefaultCallCoordinator(
         peerSession?.close()
         peerSession = null
         peerCallId = null
+    }
+
+    private fun stopSfuRecovery() {
+        cancelSfuReconnectDeadline()
+        sfuRecovery?.cancel()
+        sfuRecovery = null
+    }
+
+    private fun cancelSfuReconnectDeadline() {
+        sfuReconnectDeadline?.cancel()
+        sfuReconnectDeadline = null
+    }
+
+    private fun awaitSfuReconnect(callId: ULong, ticket: Long) {
+        if (sfuReconnectDeadline?.isActive == true) return
+        sfuReconnectDeadline = scope.launch {
+            // Some transport failures never deliver a terminal Room event.
+            delay(minOf(8_000L, leaseMs / 5))
+            sfuReconnectDeadline = null
+            if (canConnect(callId, ticket) && !state.value.mediaConnected &&
+                owner === this@DefaultCallCoordinator && ownedCall == callId) recoverSfu(callId, ticket)
+        }
+    }
+
+    /** The Room is gone, but the server still owns the existing membership and device lease. */
+    private fun recoverSfu(callId: ULong, ticket: Long) {
+        cancelSfuReconnectDeadline()
+        mutableState.value = state.value.copy(mediaConnected = false)
+        sfuRecovery = scope.launch(start = CoroutineStart.LAZY) {
+            val key = "sfu-recover:$callId"
+            val recovered = try {
+                withTimeoutOrNull(minOf(30_000L, leaseMs / 2)) {
+                    while (canConnect(callId, ticket) && owner === this@DefaultCallCoordinator && ownedCall == callId) {
+                        try {
+                            withTimeout(minOf(8_000L, leaseMs / 3)) {
+                                val reply = control.join(CallMutationRequest(id(key), callId)).getOrThrow()
+                                commands.remove(key)
+                                require(reply.call.callId == callId && reply.call.transport == CallTransport.LIVEKIT)
+                                require(reply.url.isNotBlank() && reply.token.isNotBlank())
+                                if (!currentCall(callId, ticket)) return@withTimeout false
+                                apply(reply.call)
+                                mediaLock.withLock {
+                                    if (!canConnect(callId, ticket) || owner !== this@DefaultCallCoordinator || ownedCall != callId) {
+                                        return@withLock false
+                                    }
+                                    media.disconnect()
+                                    media.connect(reply.call, reply.url, reply.token)
+                                    val intent = state.value
+                                    media.setMicrophone(intent.microphoneEnabled)
+                                    media.setSpeaker(intent.speakerEnabled)
+                                    if (intent.cameraEnabled) media.setCamera(true)
+                                    canConnect(callId, ticket)
+                                }
+                            }.let { return@withTimeoutOrNull it }
+                        } catch (_: TimeoutCancellationException) {
+                            // Retry the same command when its response may have been lost.
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // The signaling connection and media can become available at different times.
+                        }
+                        delay(1_000)
+                    }
+                    false
+                } == true
+            } finally {
+                commands.remove(key)
+            }
+            sfuRecovery = null
+            if (recovered && canConnect(callId, ticket)) {
+                mutableState.value = state.value.copy(mediaConnected = true)
+                startHeartbeat(callId, ticket)
+            } else if (canConnect(callId, ticket)) {
+                finishIfCurrent(callId, ticket, CallException(CallFailure.CONNECTION))
+            }
+        }
+        sfuRecovery?.start()
     }
 
     /** Callee never creates an offer. Wait for the native caller restart, with a fixed deadline. */

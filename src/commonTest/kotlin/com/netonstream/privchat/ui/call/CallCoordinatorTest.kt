@@ -12,6 +12,71 @@ import kotlin.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallCoordinatorTest {
+    @Test fun sfuStuckReconnectingIsRecoveredButNativeSuccessCancelsTheDeadline() = runTest {
+        val api = Control().apply { call = snapshot().copy(transport = CallTransport.LIVEKIT) }
+        val media = Media()
+        val c = DefaultCallCoordinator(api, 1u, media, backgroundScope)
+        try {
+            c.onEvent(event(api.call)); c.accept()
+            val callId = api.call.callId
+            c.onMediaEvent(callId, "reconnecting", null)
+            advanceTimeBy(4_000); runCurrent()
+            c.onMediaEvent(callId, "connected", null)
+            advanceTimeBy(5_000); runCurrent()
+            assertEquals(1, media.connections)
+            c.onMediaEvent(callId, "reconnecting", null)
+            advanceTimeBy(5_000); runCurrent()
+            c.onMediaEvent(callId, "reconnecting", null)
+            advanceTimeBy(3_001); runCurrent()
+            assertEquals(2, media.connections, "Repeated events must not extend the original deadline")
+            assertTrue(c.state.value.mediaConnected)
+            assertEquals(listOf("join", "join"), api.mutations.map { it.first })
+        } finally { c.close(); runCurrent() }
+    }
+
+    @Test fun sfuDisconnectRetriesTheExistingCallAndRestoresMuteWithoutLeaving() = runTest {
+        val api = Control().apply { call = snapshot().copy(transport = CallTransport.LIVEKIT) }
+        val media = Media()
+        var next = 0
+        val c = DefaultCallCoordinator(api, 1u, media, backgroundScope, commandId = { "command-${++next}" })
+        try {
+            c.onEvent(event(api.call)); c.accept()
+            assertTrue(c.state.value.joined)
+            val callId = api.call.callId
+            api.joinFailures = 2
+            c.onMediaEvent(callId, "disconnected", null)
+            c.onMediaEvent(callId, "disconnected", null)
+            runCurrent()
+            c.setMicrophone(false)
+            advanceTimeBy(2_001); runCurrent()
+            assertTrue(c.state.value.joined)
+            assertTrue(c.state.value.mediaConnected)
+            assertFalse(c.state.value.microphoneEnabled)
+            assertEquals(listOf(true, false), media.microphoneCalls)
+            assertEquals(2, media.connections)
+            assertEquals(listOf("join", "join", "join", "join"), api.mutations.map { it.first })
+            assertEquals(listOf(callId), api.mutations.map { it.second.callId }.distinct())
+            assertEquals(1, api.mutations.drop(1).map { it.second.commandId }.distinct().size)
+        } finally { c.close(); runCurrent() }
+    }
+
+    @Test fun hangupCancelsPendingSfuRecoveryAndReleasesTheExistingCall() = runTest {
+        val api = Control().apply { call = snapshot().copy(transport = CallTransport.LIVEKIT) }
+        val media = Media()
+        val c = DefaultCallCoordinator(api, 1u, media, backgroundScope)
+        try {
+            c.onEvent(event(api.call)); c.accept()
+            api.joinGate = CompletableDeferred()
+            c.onMediaEvent(api.call.callId, "disconnected", null)
+            runCurrent()
+            c.hangUp()
+            advanceTimeBy(31_000); runCurrent()
+            assertNull(c.state.value.call)
+            assertEquals(1, media.connections)
+            assertEquals(listOf("join", "join", "leave"), api.mutations.map { it.first })
+        } finally { c.close(); runCurrent() }
+    }
+
     @Test fun idleReconciliationFailureMustNotOpenAnAnonymousCallPage() = runTest {
         val api = Control().apply { activeFailure = true }
         val c = DefaultCallCoordinator(api, 1u, Media(), backgroundScope)
@@ -161,6 +226,7 @@ class CallCoordinatorTest {
         var call = snapshot()
         var activeGate: CompletableDeferred<CallActiveResponse>? = null
         var joinGate: CompletableDeferred<CallJoinResponse>? = null
+        var joinFailures = 0
         var inviteGate: CompletableDeferred<CallResponse>? = null
         var mutationFailure = false
         var enabled = true
@@ -193,6 +259,10 @@ class CallCoordinatorTest {
         }
         override suspend fun join(request: CallMutationRequest): Result<CallJoinResponse> {
             mutations += "join" to request
+            if (joinFailures > 0) {
+                joinFailures--
+                return Result.failure(IllegalStateException("offline"))
+            }
             return Result.success(joinGate?.await() ?: CallJoinResponse(
                 call.copy(version = call.version + 1u, participants = call.participants.map {
                     if (it.userId == 1uL) it.copy(state = CallParticipantState.JOINED) else it

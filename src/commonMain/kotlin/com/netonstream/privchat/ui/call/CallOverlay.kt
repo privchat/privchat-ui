@@ -93,6 +93,10 @@ fun CallOverlay(coordinator: CallCoordinator) {
                             onClick = { scope.launch { coordinator.setMicrophone(!state.microphoneEnabled) } })
                         Button(text = if (state.speakerEnabled) labels.speakerOff else labels.speakerOn, size = ButtonSize.SMALL,
                             onClick = { scope.launch { coordinator.setSpeaker(!state.speakerEnabled) } })
+                        if (call.mediaKind == CallMediaKind.AUDIO) {
+                            Button(text = labels.hangUp, size = ButtonSize.SMALL, theme = ButtonTheme.DANGER,
+                                onClick = { scope.launch { coordinator.hangUp() } })
+                        }
                     }
                     if (call.mediaKind == CallMediaKind.VIDEO) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -101,9 +105,9 @@ fun CallOverlay(coordinator: CallCoordinator) {
                             Button(text = labels.showVideo, size = ButtonSize.SMALL,
                                 onClick = { videoBounds?.let(coordinator::showVideo) })
                         }
+                        Button(text = labels.hangUp, size = ButtonSize.SMALL, theme = ButtonTheme.DANGER,
+                            onClick = { scope.launch { coordinator.hangUp() } })
                     }
-                    Button(text = labels.hangUp, size = ButtonSize.SMALL, theme = ButtonTheme.DANGER,
-                        onClick = { scope.launch { coordinator.hangUp() } })
                 }
             } else if (state.busy) {
                 Text(strings.loading)
