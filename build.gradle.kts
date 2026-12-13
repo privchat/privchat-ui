@@ -1,7 +1,10 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     kotlin("multiplatform")
     kotlin("plugin.compose")
-    kotlin("plugin.serialization") version "2.1.21"
+    kotlin("plugin.serialization") version "2.4.21"
     id("com.android.library")
     id("org.jetbrains.compose")
 }
@@ -12,14 +15,9 @@ version = "0.1.0"
 kotlin {
     // Android target
     androidTarget {
-        compilations.all {
-            kotlinOptions {
-                jvmTarget = "1.8"
-                freeCompilerArgs += listOf(
-                    "-Xjvm-default=all",
-                    "-opt-in=kotlin.RequiresOptIn"
-                )
-            }
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_1_8)
+            jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
         }
     }
 
@@ -29,14 +27,8 @@ kotlin {
     iosSimulatorArm64()
 
     // Common compiler options
-    targets.all {
-        compilations.all {
-            kotlinOptions {
-                freeCompilerArgs += listOf(
-                    "-opt-in=kotlin.RequiresOptIn"
-                )
-            }
-        }
+    compilerOptions {
+        optIn.add("kotlin.RequiresOptIn")
     }
 
     sourceSets {
