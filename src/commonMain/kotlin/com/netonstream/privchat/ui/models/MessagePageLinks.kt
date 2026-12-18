@@ -57,6 +57,7 @@ internal fun MessagePageLink.taskReport(): TaskReport? {
     val label = when (params["stage"]) {
         "blocked" -> "需要处理"
         "review" -> "评审通过 · 待验收"
+        "done" -> "已完成"
         "result" -> "已结束"
         "progress" -> "任务进展"
         "proposal" -> "补充要求 · 待确认"

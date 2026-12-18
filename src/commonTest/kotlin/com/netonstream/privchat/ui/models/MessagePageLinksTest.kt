@@ -11,6 +11,7 @@ class MessagePageLinksTest {
             "space" to "研发", "observed_at" to "1797618000000", "summary" to "等待负责人验收")
         val link = MessagePageLink("修复按钮","workspace.task",params)
         assertEquals("评审通过 · 待验收", link.taskReport()?.label)
+        assertEquals("已完成", link.copy(params = params + ("stage" to "done")).taskReport()?.label)
         for (change in listOf("subtype" to "workspace.report.v2", "stage" to "accept",
             "work_item_id" to "0", "observed_at" to "no", "workspace_id" to "https://invalid.example")) {
             assertEquals(null,link.copy(params=params+change).taskReport())
