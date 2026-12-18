@@ -1360,7 +1360,13 @@ fun MessagePage(
                                         null
                                     },
                                     onAvatarClick = if (!isSelf) onAvatarClick else null,
-                                    onPageLinkClick = onPageLinkClick,
+                                    onPageLinkClick = onPageLinkClick?.takeIf {
+                                        val target = message.pageLinks().singleOrNull()
+                                        val recipient = target?.params?.get("recipient_id")
+                                        target?.route != "workspace.task" || (channel.isDm && !isSelf &&
+                                            (message.fromUid == 1uL || (peerUserId == message.fromUid && peerUserType?.toInt() == 3)) &&
+                                            (recipient == null || recipient == currentUserId?.toString()))
+                                    },
                                     onMentionClick = onAvatarClick?.let { open ->
                                         { userId, name ->
                                             // 名字优先，SDK 给的 userId 兜底——顺序是刻意的。

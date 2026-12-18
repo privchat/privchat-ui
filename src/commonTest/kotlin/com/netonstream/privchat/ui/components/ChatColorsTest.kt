@@ -1,5 +1,7 @@
 package com.netonstream.privchat.ui.components
 
+import kotlin.math.pow
+
 import com.gearui.theme.Themes
 import com.netonstream.privchat.ui.common.base.PrivChatThemeExtension.chatColors
 import com.netonstream.privchat.ui.common.base.PrivChatThemeExtension.otherBubbleStyle
@@ -74,7 +76,7 @@ class ChatColorsTest {
     ): Double {
         fun ch(v: Float): Double {
             val d = v.toDouble()
-            return if (d <= 0.04045) d / 12.92 else Math.pow((d + 0.055) / 1.055, 2.4)
+            return if (d <= 0.04045) d / 12.92 else ((d + 0.055) / 1.055).pow(2.4)
         }
         fun rel(c: com.tencent.kuikly.compose.ui.graphics.Color) =
             0.2126 * ch(c.red) + 0.7152 * ch(c.green) + 0.0722 * ch(c.blue)

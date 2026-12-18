@@ -43,3 +43,27 @@ internal fun pageLinkRanges(text: String, links: List<MessagePageLink>): List<Pa
             ?.let { it to link }
     }.sortedBy { it.first.first }
 }
+
+/** The ordinary text body remains the only fallback, including for future report versions. */
+internal data class TaskReport(val label: String, val space: String, val summary: String, val at: Long)
+
+internal fun MessagePageLink.taskReport(): TaskReport? {
+    if (route != "workspace.task" || params["subtype"] != "workspace.report.v1" ||
+        text.isBlank() || text.length > 200) return null
+    for (key in listOf("workspace_id","work_item_id","recipient_id")) {
+        val id = params[key]?.toLongOrNull() ?: return null
+        if (id <= 0 || id.toString() != params[key]) return null
+    }
+    val label = when (params["stage"]) {
+        "blocked" -> "需要处理"
+        "review" -> "评审通过 · 待验收"
+        "result" -> "已结束"
+        "progress" -> "任务进展"
+        "proposal" -> "补充要求 · 待确认"
+        else -> return null
+    }
+    val at = params["observed_at"]?.toLongOrNull()?.takeIf { it in 1..253402300799999L } ?: return null
+    val space = params["space"]?.takeIf { it.isNotBlank() && it.length <= 100 } ?: return null
+    val summary = params["summary"]?.takeIf { it.isNotBlank() && it.length <= 128 } ?: return null
+    return TaskReport(label,space,summary,at)
+}

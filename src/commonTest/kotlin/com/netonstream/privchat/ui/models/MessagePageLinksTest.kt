@@ -5,6 +5,18 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class MessagePageLinksTest {
+    @Test fun onlyKnownVersionAndValidTaskTargetsProduceCards() {
+        val params = mapOf("subtype" to "workspace.report.v1", "stage" to "review",
+            "workspace_id" to "5", "work_item_id" to "12", "recipient_id" to "23",
+            "space" to "研发", "observed_at" to "1797618000000", "summary" to "等待负责人验收")
+        val link = MessagePageLink("修复按钮","workspace.task",params)
+        assertEquals("评审通过 · 待验收", link.taskReport()?.label)
+        for (change in listOf("subtype" to "workspace.report.v2", "stage" to "accept",
+            "work_item_id" to "0", "observed_at" to "no", "workspace_id" to "https://invalid.example")) {
+            assertEquals(null,link.copy(params=params+change).taskReport())
+        }
+    }
+
     private val task = """{"text":"修复按钮","route":"workspace.task","params":{"workspace_id":"5","work_item_id":"12"}}"""
 
     @Test fun linksComeFromExtraOrItsMetadataWithTheirRouteAndParams() {

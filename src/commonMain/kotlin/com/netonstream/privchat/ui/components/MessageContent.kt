@@ -1,5 +1,6 @@
 package com.netonstream.privchat.ui.components
 
+import com.netonstream.privchat.ui.models.taskReport
 import com.gearui.components.icon.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -168,15 +169,32 @@ fun MessageContent(
     ) {
         // 根据消息类型渲染内容
         when (parsed.type) {
-            MessageType.TEXT -> TextContent(
-                text = message.body.text,
-                entities = message.body.entities,
-                textColor = textColor,
-                isSelf = isSelf,
-                onMentionClick = onMentionClick,
-                links = if (onPageLinkClick == null) emptyList() else message.pageLinks(),
-                onPageLinkClick = onPageLinkClick,
-            )
+            MessageType.TEXT -> {
+                val links = if (onPageLinkClick == null) emptyList() else message.pageLinks()
+                val target = links.singleOrNull()
+                val report = target?.taskReport()
+                if (report != null && target != null && onPageLinkClick != null) {
+                    val accent = colors.primary
+                    Column(Modifier.widthIn(max = 260.dp).clickable { onPageLinkClick(target) },
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = report.label, style = Theme.typography.label, color = accent)
+                        Text(text = target.text, style = Theme.typography.titleMedium, color = textColor)
+                        Text(text = report.summary, style = Theme.typography.bodyMedium, color = textColor)
+                        Text(text = report.space + " · " + Formatter.messageSeparatorTime(report.at) + " 汇报",
+                            style = Theme.typography.label, color = secondaryTextColor)
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(secondaryTextColor.copy(alpha = 0.18f)))
+                        Text(text = "查看任务  ›", style = Theme.typography.bodyMedium, color = accent)
+                    }
+                } else TextContent(
+                    text = message.body.text,
+                    entities = message.body.entities,
+                    textColor = textColor,
+                    isSelf = isSelf,
+                    onMentionClick = onMentionClick,
+                    links = links.filterNot { it.params.containsKey("subtype") },
+                    onPageLinkClick = onPageLinkClick,
+                )
+            }
             MessageType.IMAGE -> ImageContent(parsed, message, imageBubbleSize!!, onImagePreview)
             MessageType.VIDEO -> VideoContent(parsed, message, onVideoPreview)
             MessageType.VOICE -> VoiceContent(parsed, message, isSelf, textColor)
