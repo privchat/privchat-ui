@@ -2120,7 +2120,7 @@ private fun MessageRow(
 ) {
     val colors = Theme.colors
     val strings = PrivChatI18n.strings
-    val parsed = message.parsedContent
+    val type = message.displayMessageType
     val scope = rememberCoroutineScope()
     var showRetryDialog by remember(message.id) { mutableStateOf(false) }
     val onFailedClick: (() -> Unit)? = if (isSelf && message.status == MessageStatus.Failed) {
@@ -2319,11 +2319,11 @@ private fun MessageRow(
             // 语音也走这条：它要的是**一个只属于语音的气泡**。挂在公共气泡里的话，时间、
             // 发送状态、上传进度和语音条共处一格——用户点气泡里那些地方不会播放，只有压中
             // 喇叭那一小块才行，看着就像点不动。自带气泡之后整块都可点，footer 落在气泡外。
-            val isMediaBubble = parsed.type == MessageType.IMAGE ||
-                parsed.type == MessageType.VIDEO ||
-                parsed.type == MessageType.VOICE
+            val isMediaBubble = type == MessageType.IMAGE ||
+                type == MessageType.VIDEO ||
+                type == MessageType.VOICE
             // 资金卡片（红包/转账）是独立卡片，自带底色/圆角，不套黑色文本气泡。
-            val isMoneyCard = parsed.type == MessageType.RED_PACKET || parsed.type == MessageType.MONEY_TRANSFER
+            val isMoneyCard = type == MessageType.RED_PACKET || type == MessageType.MONEY_TRANSFER
             val bubbleBackground = when {
                 isMediaBubble || isMoneyCard -> Color.Transparent
                 isSelf -> colors.messageBubbleSelf

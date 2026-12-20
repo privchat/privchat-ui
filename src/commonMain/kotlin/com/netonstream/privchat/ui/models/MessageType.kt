@@ -1,5 +1,6 @@
 package com.netonstream.privchat.ui.models
 
+import com.netonstream.privchat.sdk.dto.MessageContentKind
 import com.netonstream.privchat.sdk.dto.MessageEntry
 
 /**
@@ -329,6 +330,24 @@ fun parseMessageContent(content: String): ParsedContent {
     }
 }
 
+// Row layout only needs the kind. Avoid projecting the full body and refs twice.
+internal val MessageEntry.displayMessageType: MessageType
+    get() = when (body.kind) {
+        MessageContentKind.Text -> MessageType.TEXT
+        MessageContentKind.Image -> MessageType.IMAGE
+        MessageContentKind.Video -> MessageType.VIDEO
+        MessageContentKind.Voice -> MessageType.VOICE
+        MessageContentKind.File -> MessageType.FILE
+        MessageContentKind.Sticker -> MessageType.STICKER
+        MessageContentKind.Location -> MessageType.LOCATION
+        MessageContentKind.Link -> MessageType.LINK
+        MessageContentKind.Contact -> MessageType.CONTACT
+        MessageContentKind.RedPacket -> MessageType.RED_PACKET
+        MessageContentKind.MoneyTransfer -> MessageType.MONEY_TRANSFER
+        MessageContentKind.System -> MessageType.SYSTEM
+        else -> MessageType.UNKNOWN
+    }
+
 /**
  * 基于 MessageEntry（包含协议 messageType/extra）解析消息内容。
  *
@@ -337,23 +356,8 @@ fun parseMessageContent(content: String): ParsedContent {
  */
 fun parseMessageContent(message: MessageEntry): ParsedContent {
     val body = message.body
-    val type = when (body.kind) {
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Text -> MessageType.TEXT
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Image -> MessageType.IMAGE
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Video -> MessageType.VIDEO
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Voice -> MessageType.VOICE
-        com.netonstream.privchat.sdk.dto.MessageContentKind.File -> MessageType.FILE
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Sticker -> MessageType.STICKER
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Location -> MessageType.LOCATION
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Link -> MessageType.LINK
-        com.netonstream.privchat.sdk.dto.MessageContentKind.Contact -> MessageType.CONTACT
-        com.netonstream.privchat.sdk.dto.MessageContentKind.RedPacket -> MessageType.RED_PACKET
-        com.netonstream.privchat.sdk.dto.MessageContentKind.MoneyTransfer -> MessageType.MONEY_TRANSFER
-        com.netonstream.privchat.sdk.dto.MessageContentKind.System -> MessageType.SYSTEM
-        else -> MessageType.UNKNOWN
-    }
     return ParsedContent(
-        type = type,
+        type = message.displayMessageType,
         text = body.text,
         attachmentUrl = body.attachmentUrl,
         stickerId = body.stickerId,
