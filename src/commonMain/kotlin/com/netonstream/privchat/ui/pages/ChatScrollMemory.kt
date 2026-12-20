@@ -1,5 +1,7 @@
 package com.netonstream.privchat.ui.pages
 
+import androidx.compose.runtime.staticCompositionLocalOf
+
 /**
  * 会话列表的滚动位置记忆（按 channel）。
  *
@@ -10,15 +12,30 @@ package com.netonstream.privchat.ui.pages
  * 位置属于「这个会话被浏览到哪儿了」，不属于某一次页面组合的生命周期，所以它得
  * 活在组合之外。按 channel 存，切走再回来仍是原处。
  */
-object ChatScrollMemory {
+class ChatScrollMemory {
+    companion object {
+        internal val legacy = ChatScrollMemory()
+        fun remember(channelId: ULong, index: Int, offset: Int) = legacy.remember(channelId, index, offset)
+        fun restore(channelId: ULong) = legacy.restore(channelId)
+        fun forget(channelId: ULong) = legacy.forget(channelId)
+        fun clear() = legacy.clear()
+    }
 
-    data class Position(val index: Int, val offset: Int)
+
+    data class Position(val index: Int, val offset: Int, val key: Long? = null) {
+        fun resolve(size: Int, keyAt: (Int) -> Long): Int {
+            if (size == 0) return -1
+            val fallback = index.coerceIn(0, size - 1)
+            if (key == null || keyAt(fallback) == key) return fallback
+            return (0 until size).firstOrNull { keyAt(it) == key } ?: fallback
+        }
+    }
 
     private val positions = mutableMapOf<ULong, Position>()
 
     /** 记住某个会话当前停在哪儿。 */
-    fun remember(channelId: ULong, index: Int, offset: Int) {
-        positions[channelId] = Position(index, offset)
+    fun remember(channelId: ULong, index: Int, offset: Int, key: Long? = null) {
+        positions[channelId] = Position(index, offset, key)
     }
 
     /** 取回上次的位置；没有记录返回 null（调用方按「首次进入」处理，定位到底部）。 */
@@ -39,3 +56,5 @@ object ChatScrollMemory {
         positions.clear()
     }
 }
+
+val LocalChatScrollMemory = staticCompositionLocalOf { ChatScrollMemory.legacy }

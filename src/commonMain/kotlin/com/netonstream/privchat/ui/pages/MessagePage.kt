@@ -516,7 +516,10 @@ fun MessagePage(
     var peerUserType by remember(channel.channelId) { mutableStateOf<Short?>(null) }
     // 从预览页返回时页面会重新组合，这里不能一律从「未定位」开始——否则又会滚到底部，
     // 把用户翻了几十页的位置冲掉。有记忆就直接认为已定位，由下面的恢复效果落位。
-    val restoredPosition = remember(channel.channelId) { ChatScrollMemory.restore(channel.channelId) }
+    val scrollMemory = LocalChatScrollMemory.current
+    val restoredPosition = remember(channel.channelId) {
+        if (initialFocusMessageId == null) scrollMemory.restore(channel.channelId) else null
+    }
     var scrollRestored by remember(channel.channelId) { mutableStateOf(false) }
     var initialPositioned by remember(channel.channelId) { mutableStateOf(restoredPosition != null) }
     // spec §5：跳转模式下抑制"初始滚到底部"，直到 focus 定位完成或降级——否则
@@ -918,20 +921,28 @@ fun MessagePage(
         val target = restoredPosition ?: return@LaunchedEffect
         if (sortedMessages.isEmpty()) return@LaunchedEffect
         if (scrollRestored) return@LaunchedEffect
+        val index = target.resolve(sortedMessages.size) { sortedMessages[it].id.toLong() }
+        listState.scrollToItem(index, target.offset)
+        lastSeenLastId = sortedMessages.last().id
         scrollRestored = true
-        // index 可能因为期间加载了更多历史而越界，夹一下比跳到底部好。
-        listState.scrollToItem(target.index.coerceIn(0, sortedMessages.size - 1), target.offset)
     }
 
     // 持续记录当前位置：用户滚到哪儿，记到哪儿。
     LaunchedEffect(channel.channelId) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                // 还没完成首次定位时不要记：那时的 (0,0) 是初始值，不是用户的位置。
-                if (initialPositioned) {
-                    ChatScrollMemory.remember(channel.channelId, index, offset)
-                }
+        snapshotFlow {
+            if (!initialPositioned || jumpPending || (restoredPosition != null && !scrollRestored)) {
+                return@snapshotFlow null
             }
+            val index = listState.firstVisibleItemIndex
+            val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key as? Long
+                ?: return@snapshotFlow null
+            Triple(index, listState.firstVisibleItemScrollOffset, key)
+        }.collect { position ->
+            if (position != null) {
+                val (index, offset, key) = position
+                scrollMemory.remember(channel.channelId, index, offset, key)
+            }
+        }
     }
 
     // 不变量：最后一条消息已经在屏幕上时，绝不显示「x 条新消息」。
@@ -973,6 +984,8 @@ fun MessagePage(
             lastSeenLastId = sortedMessages[lastIndex].id
             return@LaunchedEffect
         }
+        if (restoredPosition != null && !scrollRestored) return@LaunchedEffect
+        if (lastSeenLastId == sortedMessages[lastIndex].id) return@LaunchedEffect
         // 收到新消息时：若用户已在底部附近（距底部 ≤ 3 条），自动滚到底部
         // 注意：用 sortedMessages.size 而非 layoutInfo.totalItemsCount，
         // 因为 layoutInfo 在新消息刚加入时可能尚未更新（stale），导致误判。
