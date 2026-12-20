@@ -528,7 +528,11 @@ fun MessagePage(
     var jumpPending by remember(channel.channelId) { mutableStateOf(initialFocusMessageId != null) }
     var hasInitialLoadCompleted by remember(channel.channelId) { mutableStateOf(false) }
     // 输入文本
-    var inputText by remember { mutableStateOf(PrivChat.getDraft(channel.channelId) ?: "") }
+    val editorMemory = LocalChatEditorMemory.current
+    val recovered = remember(channel.channelId) { editorMemory?.consume(channel.channelId) }
+    var inputText by remember(channel.channelId) {
+        mutableStateOf(recovered?.text ?: PrivChat.getDraft(channel.channelId).orEmpty())
+    }
     // UX-10：@ 提及选择器（仅群聊）。存的是触发符 @ 在输入文本中的下标，null 表示面板关闭；
     // 选中成员后要把这个 @ 原地换成 `@name `，所以记下标而不是记一个 Boolean。
     // mentionSpans 记录每段 `@name ` 的区间（含尾随空格），用于原子删除与回填 userId。
@@ -1615,6 +1619,8 @@ fun MessagePage(
 
         // 输入框
         MessageInputBar(
+            channelId = channel.channelId,
+            recovered = recovered,
             onCall = com.netonstream.privchat.ui.call.rememberChatCallAction(channel.channelId, channel.displayName,
                 channel.peerAvatarUrl?.takeIf { it.isNotBlank() } ?: channel.avatarUrl.orEmpty()),
             text = inputText,
@@ -2934,6 +2940,8 @@ private fun NewMessagesBubble(count: Int, onClick: () -> Unit) {
  */
 @Composable
 private fun MessageInputBar(
+    channelId: ULong,
+    recovered: ChatEdit?,
     text: String,
     onTextChange: (String) -> Unit,
     panelMode: InputPanelMode,
@@ -3020,6 +3028,30 @@ private fun MessageInputBar(
     }
     val plusPages = remember(plusActions) { plusActions.chunked(8) }
     val emojiEditor = rememberAppleEmojiEditorController(text, onTextChange)
+    val editorMemory = LocalChatEditorMemory.current
+    val windowActive = LocalChatWindowActive.current
+    var restoreFocus by remember { mutableStateOf(recovered?.focused == true) }
+    LaunchedEffect(emojiEditor) {
+        recovered?.let { edit ->
+            emojiEditor.state.edit {
+                selection = com.tencent.kuikly.compose.ui.text.TextRange(
+                    edit.start.coerceIn(0, length), edit.end.coerceIn(0, length)
+                )
+            }
+        }
+    }
+    LaunchedEffect(windowActive, restoreFocus) {
+        if (windowActive && restoreFocus) {
+            restoreFocus = false
+            pendingAutoFocus = true
+        }
+    }
+    LaunchedEffect(emojiEditor, editorMemory, channelId) {
+        if (editorMemory != null) snapshotFlow {
+            val state = emojiEditor.state
+            ChatEdit(state.text.toString(), state.selection.start, state.selection.end, inputFocused || restoreFocus)
+        }.collect { editorMemory.publish(channelId, it) }
+    }
     // 输入栏的两级高度：中间的单行输入框 / 「按住 说话」比两侧按钮高一档，两侧的圆形
     // 按钮与发送按钮是 gearui `ButtonSize.SMALL` 的 36dp。一样高时中间那条撑不起来，
     // 整条栏子看着又扁又挤。
