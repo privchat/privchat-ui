@@ -517,6 +517,7 @@ fun MessagePage(
     // 从预览页返回时页面会重新组合，这里不能一律从「未定位」开始——否则又会滚到底部，
     // 把用户翻了几十页的位置冲掉。有记忆就直接认为已定位，由下面的恢复效果落位。
     val scrollMemory = LocalChatScrollMemory.current
+    val scrollDensity = LocalDensity.current.density
     val restoredPosition = remember(channel.channelId) {
         if (initialFocusMessageId == null) scrollMemory.restore(channel.channelId) else null
     }
@@ -922,13 +923,13 @@ fun MessagePage(
         if (sortedMessages.isEmpty()) return@LaunchedEffect
         if (scrollRestored) return@LaunchedEffect
         val index = target.resolve(sortedMessages.size) { sortedMessages[it].id.toLong() }
-        listState.scrollToItem(index, target.offset)
+        listState.scrollToItem(index, target.offsetAt(scrollDensity))
         lastSeenLastId = sortedMessages.last().id
         scrollRestored = true
     }
 
     // 持续记录当前位置：用户滚到哪儿，记到哪儿。
-    LaunchedEffect(channel.channelId) {
+    LaunchedEffect(channel.channelId, scrollMemory, scrollDensity) {
         snapshotFlow {
             if (!initialPositioned || jumpPending || (restoredPosition != null && !scrollRestored)) {
                 return@snapshotFlow null
@@ -940,7 +941,7 @@ fun MessagePage(
         }.collect { position ->
             if (position != null) {
                 val (index, offset, key) = position
-                scrollMemory.remember(channel.channelId, index, offset, key)
+                scrollMemory.remember(channel.channelId, index, offset, key, scrollDensity)
             }
         }
     }
@@ -1312,7 +1313,7 @@ fun MessagePage(
                         GearLazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .alpha(if (initialPositioned || sortedMessages.isEmpty()) 1f else 0f),
+                                .alpha(if (sortedMessages.isEmpty() || (initialPositioned && (restoredPosition == null || scrollRestored))) 1f else 0f),
                             state = listState,
                         ) {
                             items(

@@ -1,6 +1,8 @@
 package com.netonstream.privchat.ui.pages
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableStateMapOf
+import kotlin.math.roundToInt
 
 /**
  * 会话列表的滚动位置记忆（按 channel）。
@@ -22,7 +24,14 @@ class ChatScrollMemory {
     }
 
 
-    data class Position(val index: Int, val offset: Int, val key: Long? = null) {
+    data class Position(val index: Int, val offset: Int, val key: Long? = null, val density: Float? = null) {
+        fun offsetAt(targetDensity: Float): Int {
+            val from = density ?: return offset
+            if (from == targetDensity || !from.isFinite() || from <= 0f ||
+                !targetDensity.isFinite() || targetDensity <= 0f) return offset
+            return (offset * (targetDensity / from)).roundToInt()
+        }
+
         fun resolve(size: Int, keyAt: (Int) -> Long): Int {
             if (size == 0) return -1
             val fallback = index.coerceIn(0, size - 1)
@@ -31,11 +40,16 @@ class ChatScrollMemory {
         }
     }
 
-    private val positions = mutableMapOf<ULong, Position>()
+    private val positions = mutableStateMapOf<ULong, Position>()
+
+    /** The outgoing renderer may still finish a frame after the new Activity starts. */
+    fun copyForRecreation(): ChatScrollMemory = ChatScrollMemory().also {
+        it.positions.putAll(positions.toMap())
+    }
 
     /** 记住某个会话当前停在哪儿。 */
-    fun remember(channelId: ULong, index: Int, offset: Int, key: Long? = null) {
-        positions[channelId] = Position(index, offset, key)
+    fun remember(channelId: ULong, index: Int, offset: Int, key: Long? = null, density: Float? = null) {
+        positions[channelId] = Position(index, offset, key, density)
     }
 
     /** 取回上次的位置；没有记录返回 null（调用方按「首次进入」处理，定位到底部）。 */
