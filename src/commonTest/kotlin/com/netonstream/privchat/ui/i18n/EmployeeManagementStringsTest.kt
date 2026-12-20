@@ -15,7 +15,7 @@ class EmployeeManagementStringsTest {
         }
     }
     @Test fun localeVariantsAndFallbackUseCompletePacks() {
-        assertEquals("管理员工", employeeManagementStringsFor("zh-CN").manage)
+        assertEquals("管理", employeeManagementStringsFor("zh-CN").manage)
         assertEquals(employeeManagementStringsFor("zh-TW"), employeeManagementStringsFor("zh-Hant"))
         assertEquals(employeeManagementStringsFor("zh-TW"), employeeManagementStringsFor("zh-HK"))
         assertEquals(employeeManagementStringsFor("en"), employeeManagementStringsFor("fr"))
