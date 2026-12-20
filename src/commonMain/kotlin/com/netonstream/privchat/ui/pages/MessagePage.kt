@@ -1032,10 +1032,15 @@ fun MessagePage(
         }
     }
 
-    // 键盘弹起时滚到底部，避免消息被遮挡
+    // A keyboard belonging to a covering pane must never move the conversation.
+    // Preserve the reading position when the user has scrolled up into history.
     val keyboardVisible = runtimeEnv.keyboard.visible
+    val editorCovered = com.gearui.overlay.isEditorBlockedByModal()
     LaunchedEffect(keyboardVisible) {
-        if (keyboardVisible && sortedMessages.isNotEmpty()) {
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
+        if (keyboardVisible && !editorCovered && sortedMessages.isNotEmpty() &&
+            sortedMessages.lastIndex - lastVisible <= 3
+        ) {
             listState.animateScrollToItem(sortedMessages.size - 1)
         }
     }

@@ -49,6 +49,7 @@ import com.gearui.components.swipecell.rememberSwipeCellState
 import com.tencent.kuikly.compose.foundation.background
 import com.gearui.foundation.list.rowClickable
 import com.tencent.kuikly.compose.foundation.layout.*
+import com.tencent.kuikly.compose.foundation.lazy.LazyListState
 import com.tencent.kuikly.compose.foundation.lazy.rememberLazyListState
 import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
 import com.tencent.kuikly.compose.ui.Alignment
@@ -107,6 +108,7 @@ fun ConversationPage(
     /** 双击底部「消息」Tab 的回顶信号：外部每次递增即滚回列表顶部（0 = 不动）。 */
     scrollToTopSignal: Int = 0,
     modifier: Modifier = Modifier,
+    retainedListState: LazyListState? = null,
 ) {
     val strings = PrivChatI18n.strings
     val channels by PrivChat.channels.collectAsState()
@@ -120,7 +122,7 @@ fun ConversationPage(
     }
     val localStates by PrivChat.channelLocalStates.collectAsState()
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val listState = retainedListState ?: rememberLazyListState()
     // A short lazy list can backfill its viewport, so scroll position alone cannot hide search.
     var searchExpanded by remember { mutableStateOf(false) }
     val swipeGroup = rememberSwipeCellGroupState()
@@ -159,7 +161,7 @@ fun ConversationPage(
         channels.maxOfOrNull { it.lastTs } ?: 0UL
     }
     LaunchedEffect(channelUpdateMarker) {
-        if (channelUpdateMarker > 0UL && filteredChannels.isNotEmpty()) {
+        if (retainedListState == null && channelUpdateMarker > 0UL && filteredChannels.isNotEmpty()) {
             delay(50)
             if (!searchExpanded && listState.canScrollBackward) listState.scrollToItem(0)
         }
