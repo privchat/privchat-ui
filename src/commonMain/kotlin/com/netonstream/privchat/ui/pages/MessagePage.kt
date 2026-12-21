@@ -875,9 +875,15 @@ fun MessagePage(
 
     val draftSession = remember(channel.channelId) { PrivChat.draftSession }
     // UX-9：输入变化后 400ms 防抖 flush。避免高频键入每次都穿透到 SharedPreferences / NSUserDefaults。
-    // onDispose 分支依旧会在退出会话时做一次无条件兜底 flush。
-    LaunchedEffect(channel.channelId, inputText) {
+    // onDispose 仅在没有组合文本时兜底保存。
+    // Finishing composition may leave the visible string unchanged. Re-arm the
+    // debounce on that edge and check the live flag again at disposal.
+    val nativeMarked = editorMemory?.nativeComposition?.collectAsState()?.value == true
+    val composingDraft = nativeMarked || editorMemory?.composing(channel.channelId) == true
+    LaunchedEffect(channel.channelId, inputText, composingDraft) {
+        if (composingDraft) return@LaunchedEffect
         delay(400L)
+        if (editorMemory?.composing(channel.channelId) == true) return@LaunchedEffect
         PrivChat.saveEditorDraft(draftSession, channel.channelId, inputText.takeIf { it.isNotBlank() })
     }
 
@@ -885,7 +891,9 @@ fun MessagePage(
     DisposableEffect(Unit) {
         PrivChat.enterChannel(channel.channelId)
         onDispose {
-            PrivChat.saveEditorDraft(draftSession, channel.channelId, inputText.takeIf { it.isNotBlank() })
+            if (editorMemory?.composing(channel.channelId) != true) {
+                PrivChat.saveEditorDraft(draftSession, channel.channelId, inputText.takeIf { it.isNotBlank() })
+            }
             // Another page may still show this conversation (chat → profile → chat). Then the
             // conversation is not being left: keep its typing state and the subscription.
             val stillOpen = PrivChat.leaveChannel(channel.channelId)
@@ -3047,10 +3055,13 @@ private fun MessageInputBar(
             pendingAutoFocus = true
         }
     }
+    val nativeComposition = editorMemory?.nativeComposition?.collectAsState()
     LaunchedEffect(emojiEditor, editorMemory, channelId) {
         if (editorMemory != null) snapshotFlow {
             val state = emojiEditor.state
-            ChatEdit(state.text.toString(), state.selection.start, state.selection.end, inputFocused || restoreFocus)
+            if (nativeComposition?.value == true || state.composition != null) null else ChatEdit(
+                state.text.toString(), state.selection.start, state.selection.end, inputFocused || restoreFocus
+            )
         }.collect { editorMemory.publish(channelId, it) }
     }
     // 输入栏的两级高度：中间的单行输入框 / 「按住 说话」比两侧按钮高一档，两侧的圆形
