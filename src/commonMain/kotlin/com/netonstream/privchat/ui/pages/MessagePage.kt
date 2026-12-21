@@ -873,18 +873,19 @@ fun MessagePage(
         }
     }
 
+    val draftSession = remember(channel.channelId) { PrivChat.draftSession }
     // UX-9：输入变化后 400ms 防抖 flush。避免高频键入每次都穿透到 SharedPreferences / NSUserDefaults。
     // onDispose 分支依旧会在退出会话时做一次无条件兜底 flush。
     LaunchedEffect(channel.channelId, inputText) {
         delay(400L)
-        PrivChat.saveDraft(channel.channelId, inputText.takeIf { it.isNotBlank() })
+        PrivChat.saveEditorDraft(draftSession, channel.channelId, inputText.takeIf { it.isNotBlank() })
     }
 
     // 保存草稿 + 取消订阅 typing 事件
     DisposableEffect(Unit) {
         PrivChat.enterChannel(channel.channelId)
         onDispose {
-            PrivChat.saveDraft(channel.channelId, inputText.takeIf { it.isNotBlank() })
+            PrivChat.saveEditorDraft(draftSession, channel.channelId, inputText.takeIf { it.isNotBlank() })
             // Another page may still show this conversation (chat → profile → chat). Then the
             // conversation is not being left: keep its typing state and the subscription.
             val stillOpen = PrivChat.leaveChannel(channel.channelId)
@@ -1853,7 +1854,7 @@ fun MessagePage(
                     mentionSpans.clear()
                     pendingReply = null
                     // UX-9：成功调用发送路径后立刻清掉持久草稿；onDispose 只在退出会话时兜底。
-                    PrivChat.saveDraft(channel.channelId, null)
+                    PrivChat.saveEditorDraft(draftSession, channel.channelId, null)
                     if (typingActive) {
                         typingActive = false
                         scope.launch {

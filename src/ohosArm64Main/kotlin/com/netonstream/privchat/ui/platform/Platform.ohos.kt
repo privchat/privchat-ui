@@ -39,7 +39,6 @@ actual object ExternalLinkBridge {
  * `channelId RS encodedDraft` records separated by GS.
  */
 actual object DraftStore {
-    private const val KEY = "privchat.drafts"
     private const val RECORD_SEP = '\u001D'
     private const val ID_SEP = '\u001E'
 
@@ -48,8 +47,8 @@ actual object DraftStore {
             .acquireModule<SharedPreferencesModule>(SharedPreferencesModule.MODULE_NAME)
     }.getOrNull()
 
-    private fun readAll(): MutableMap<ULong, String> {
-        val raw = prefs()?.getString(KEY).orEmpty()
+    private fun readAll(owner: ULong): MutableMap<ULong, String> {
+        val raw = prefs()?.getString(draftPrefix(owner)).orEmpty()
         val out = LinkedHashMap<ULong, String>()
         if (raw.isEmpty()) return out
         for (record in raw.split(RECORD_SEP)) {
@@ -61,11 +60,19 @@ actual object DraftStore {
         return out
     }
 
-    actual fun loadAll(): Map<ULong, PersistedDraft> = readAll().mapValues { decodeDraft(it.value) }
+    actual fun loadAll(): Map<ULong, PersistedDraft> =
+        com.netonstream.privchat.ui.PrivChat.currentUserId.value?.let { loadFor(it) }.orEmpty()
+
+    internal actual fun loadFor(owner: ULong): Map<ULong, PersistedDraft> = readAll(owner).mapValues { decodeDraft(it.value) }
 
     actual fun save(channelId: ULong, draft: PersistedDraft?) {
-        val all = readAll()
+        val owner = com.netonstream.privchat.ui.PrivChat.currentUserId.value ?: return
+        saveFor(owner, channelId, draft)
+    }
+
+    internal actual fun saveFor(owner: ULong, channelId: ULong, draft: PersistedDraft?) {
+        val all = readAll(owner)
         if (isEmpty(draft)) all.remove(channelId) else all[channelId] = encodeDraft(draft!!)
-        prefs()?.setString(KEY, all.entries.joinToString(RECORD_SEP.toString()) { "${it.key}$ID_SEP${it.value}" })
+        prefs()?.setString(draftPrefix(owner), all.entries.joinToString(RECORD_SEP.toString()) { "${it.key}$ID_SEP${it.value}" })
     }
 }

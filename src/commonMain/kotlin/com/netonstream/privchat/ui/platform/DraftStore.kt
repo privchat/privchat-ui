@@ -15,12 +15,15 @@ data class PersistedDraft(
 expect object DraftStore {
     /** 读取所有已保存的草稿。应用启动 / 登录完成时调用一次即可。 */
     fun loadAll(): Map<ULong, PersistedDraft>
+    internal fun loadFor(owner: ULong): Map<ULong, PersistedDraft>
 
     /** 保存 / 删除（传 null 或空草稿即删除）。 */
     fun save(channelId: ULong, draft: PersistedDraft?)
+    internal fun saveFor(owner: ULong, channelId: ULong, draft: PersistedDraft?)
 }
 
-internal const val DRAFT_KEY_PREFIX = "privchat.draft."
+// Unscoped legacy drafts have no provable owner. Do not assign them to the next login.
+internal fun draftPrefix(owner: ULong) = "privchat.draft.v2.$owner."
 private const val FIELD_SEP = '\u001F'
 
 internal fun encodeDraft(draft: PersistedDraft): String {
