@@ -1809,9 +1809,8 @@ fun MessagePage(
                 }
                 result
             },
-            onRedPacket = { onRedPacket?.invoke() },
-            onMoneyTransfer = { onMoneyTransfer?.invoke() },
-            moneyEnabled = onRedPacket != null,
+            onRedPacket = onRedPacket,
+            onMoneyTransfer = onMoneyTransfer,
             onContact = {
                 onError?.invoke(strings.featureContactComingSoon)
             },
@@ -2935,9 +2934,8 @@ private fun MessageInputBar(
     onLocation: () -> Unit = {},
     onCall: (() -> Unit)? = null,
     onSticker: suspend (com.netonstream.privchat.sdk.dto.StickerMessagePayload) -> Result<ULong>,
-    onRedPacket: () -> Unit = {},
-    onMoneyTransfer: () -> Unit = {},
-    moneyEnabled: Boolean = false,
+    onRedPacket: (() -> Unit)? = null,
+    onMoneyTransfer: (() -> Unit)? = null,
     onContact: () -> Unit = {},
     onSend: () -> Unit,
     replyPending: Boolean = false,
@@ -2990,11 +2988,8 @@ private fun MessageInputBar(
             if (com.netonstream.privchat.ui.platform.LocationUiBridge.available) {
                 add(PlusAction(Icons.flag, strings.plusLocation, onLocation))
             }
-            // 红包/转账 PLATFORM-only：moneyEnabled 才显示（BUILTIN 隐藏入口）。
-            if (moneyEnabled) {
-                add(PlusAction(Icons.envelopeSimple, strings.plusRedPacket, onRedPacket))
-                add(PlusAction(Icons.envelopeSimple, strings.plusMoneyTransfer, onMoneyTransfer))
-            }
+            onRedPacket?.let { add(PlusAction(Icons.envelopeSimple, strings.plusRedPacket, it)) }
+            onMoneyTransfer?.let { add(PlusAction(Icons.envelopeSimple, strings.plusMoneyTransfer, it)) }
             add(PlusAction(Icons.paperclip, strings.plusFile, onPickFile))
             add(PlusAction(Icons.addressBook, strings.plusContact, onContact))
         }
