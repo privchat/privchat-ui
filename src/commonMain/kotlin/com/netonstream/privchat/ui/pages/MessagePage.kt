@@ -3040,13 +3040,34 @@ private fun MessageInputBar(
     val editorMemory = LocalChatEditorMemory.current
     val windowActive = LocalChatWindowActive.current
     var restoreFocus by remember { mutableStateOf(recovered?.focused == true) }
-    LaunchedEffect(emojiEditor) {
-        recovered?.let { edit ->
-            emojiEditor.state.edit {
-                selection = com.tencent.kuikly.compose.ui.text.TextRange(
-                    edit.start.coerceIn(0, length), edit.end.coerceIn(0, length)
-                )
+    // ArkUI resets the range when the native TextArea acquires focus. Publish it once
+    // after that transition, never over a new edit or an active IME composition.
+    val deferRange = com.tencent.kuikly.compose.ui.platform.LocalConfiguration.current.platform == "ohos" &&
+        recovered?.focused == true && recovered.start != recovered.end
+    val activeWindow by rememberUpdatedState(windowActive)
+    val imeShown by rememberUpdatedState(keyboardHeight > 0.dp)
+    LaunchedEffect(emojiEditor, channelId) {
+        val edit = recovered ?: return@LaunchedEffect
+        if (deferRange) {
+            val state = emojiEditor.state
+            fun changed() = state.text.toString() != edit.text || state.composition != null ||
+                editorMemory?.composing(channelId) == true
+            // Focus may precede keyboard attachment. A physical keyboard may never produce insets.
+            val focused = kotlinx.coroutines.withTimeoutOrNull(1500) {
+                snapshotFlow { inputFocused || !activeWindow || changed() }.first { it }
+            } ?: false
+            if (!focused || !inputFocused || !activeWindow || changed()) return@LaunchedEffect
+            kotlinx.coroutines.withTimeoutOrNull(350) {
+                snapshotFlow { imeShown || !activeWindow || !inputFocused || changed() }.first { it }
             }
+            androidx.compose.runtime.withFrameNanos { }
+            if (!activeWindow || !inputFocused || changed() || !state.selection.collapsed ||
+                state.selection.end != state.text.length) return@LaunchedEffect
+        }
+        emojiEditor.state.edit {
+            selection = com.tencent.kuikly.compose.ui.text.TextRange(
+                edit.start.coerceIn(0, length), edit.end.coerceIn(0, length)
+            )
         }
     }
     LaunchedEffect(windowActive, restoreFocus) {
