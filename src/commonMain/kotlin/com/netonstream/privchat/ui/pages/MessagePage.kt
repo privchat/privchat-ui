@@ -3135,15 +3135,19 @@ private fun MessageInputBar(
     val density = LocalDensity.current
     var editorHeight by remember { mutableStateOf(inputControlHeight) }
     val watching = obstacle != null && inputFocused && windowActive && !voiceMode &&
-        !hostVisible && keyboardHeight <= 0.dp
-    var localLift by remember(channelId, watching, obstacle) { mutableStateOf(0.dp) }
+        !hostVisible && !stickerSearchActive && keyboardHeight <= 0.dp &&
+        !com.gearui.overlay.isEditorBlockedByModal()
+    var placement by remember(channelId, watching, obstacle) { mutableStateOf(ComposerPlacement()) }
+    val localLift = placement.padding.dp
+    val heightCap = placement.maxEditorHeight
     LaunchedEffect(channelId, watching, obstacle, editorHeight, systemSafeAreaBottom) {
         if (!watching || obstacle == null) return@LaunchedEffect
+        val cadence = ComposerCadence()
         while (true) {
             // Always measure the original row, never the already lifted editor.
-            val lift = obstacle.bottomPadding(editorHeight.value + 16f, systemSafeAreaBottom.value)
-            localLift = lift.takeIf { it.isFinite() && it > 0f }?.dp ?: 0.dp
-            kotlinx.coroutines.delay(240L)
+            val next = obstacle.placement(editorHeight.value + 16f, systemSafeAreaBottom.value)
+            placement = if (next.padding.isFinite() && next.padding > 0f) next else ComposerPlacement()
+            kotlinx.coroutines.delay(cadence.delayMillis(placement))
         }
     }
     val effectiveBottomPadding = if (hostVisible && !stickerSearchActive) {
@@ -3387,8 +3391,12 @@ private fun MessageInputBar(
                         // 而不是一个可点的输入框。
                         modifier = Modifier.weight(1f).then(
                             if (obstacle == null) Modifier else Modifier.onSizeChanged {
-                                editorHeight = with(density) { it.height.toDp() }
+                                // Do not feed the constrained viewport back as the natural row height.
+                                if (placement.maxEditorHeight == null) editorHeight = with(density) { it.height.toDp() }
                             }
+                        ).then(
+                            if (heightCap != null && heightCap.isFinite() && heightCap >= inputControlHeight.value)
+                                Modifier.heightIn(max = heightCap.dp) else Modifier
                         ),
                         maxLines = 8,
                         // 单行要和「按住 说话」**一样高**（inputControlHeight），否则语音/键盘
