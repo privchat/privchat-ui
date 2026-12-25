@@ -17,6 +17,7 @@ import com.netonstream.privchat.ui.components.MessageSendStatus
 import com.gearui.foundation.interaction.PressableFeedback
 import com.gearui.components.link.LinkSize
 import com.gearui.components.link.LinkButton
+import com.tencent.kuikly.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.*
 import com.netonstream.privchat.sdk.ConnectionState
@@ -3130,6 +3131,21 @@ private fun MessageInputBar(
     val hostVisible = displayedPanelMode != InputPanelMode.NONE || pendingPanelMode != null || reservePanelHost
     // 过渡期间用键盘高度撑起面板区域，使输入框位置保持不动；panel 显示时 bottom padding 切换为 collapsed inset
     val effectivePanelHeight = ((lastKeyboardHeight - panelTopSpacing.value).coerceAtLeast(panelHostHeight.value)).dp
+    val obstacle = LocalComposerAvoidance.current
+    val density = LocalDensity.current
+    var editorHeight by remember { mutableStateOf(inputControlHeight) }
+    val watching = obstacle != null && inputFocused && windowActive && !voiceMode &&
+        !hostVisible && keyboardHeight <= 0.dp
+    var localLift by remember(channelId, watching, obstacle) { mutableStateOf(0.dp) }
+    LaunchedEffect(channelId, watching, obstacle, editorHeight, systemSafeAreaBottom) {
+        if (!watching || obstacle == null) return@LaunchedEffect
+        while (true) {
+            // Always measure the original row, never the already lifted editor.
+            val lift = obstacle.bottomPadding(editorHeight.value + 16f, systemSafeAreaBottom.value)
+            localLift = lift.takeIf { it.isFinite() && it > 0f }?.dp ?: 0.dp
+            kotlinx.coroutines.delay(240L)
+        }
+    }
     val effectiveBottomPadding = if (hostVisible && !stickerSearchActive) {
         systemSafeAreaBottom
     } else {
@@ -3234,6 +3250,13 @@ private fun MessageInputBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // A detached panel is not a window inset. Move just this row over the
+            // list, without consuming its viewport or displacing the scroll anchor.
+            .then(
+                if (localLift > effectiveBottomPadding) {
+                    Modifier.offset(y = effectiveBottomPadding - localLift)
+                } else Modifier
+            )
             // 整条输入栏都算"输入区域"，不只是那个文本框。
             // 发送/表情/加号在框外面，但它们属于输入这件事——发一条就把键盘收掉不是
             // 用户要的。规则是「点在输入区域内不收键盘」，区域由这里划定。
@@ -3362,7 +3385,11 @@ private fun MessageInputBar(
                         // 「这里能打字」改由边框传达，由专用输入包装绘制。
                         // 没有边框时，muted 底色和输入栏背景太接近，整条看起来是一片背景
                         // 而不是一个可点的输入框。
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).then(
+                            if (obstacle == null) Modifier else Modifier.onSizeChanged {
+                                editorHeight = with(density) { it.height.toDp() }
+                            }
+                        ),
                         maxLines = 8,
                         // 单行要和「按住 说话」**一样高**（inputControlHeight），否则语音/键盘
                         // 切换时整条栏子会跳，两侧按钮也对不齐中线。
