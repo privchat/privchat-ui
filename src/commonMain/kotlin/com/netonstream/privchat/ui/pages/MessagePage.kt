@@ -3041,9 +3041,11 @@ private fun MessageInputBar(
     val editorMemory = LocalChatEditorMemory.current
     val windowActive = LocalChatWindowActive.current
     var restoreFocus by remember { mutableStateOf(recovered?.focused == true) }
+    var resumePending by remember(channelId, emojiEditor) { mutableStateOf(false) }
     // ArkUI resets the range when the native TextArea acquires focus. Publish it once
     // after that transition, never over a new edit or an active IME composition.
-    val deferRange = com.tencent.kuikly.compose.ui.platform.LocalConfiguration.current.platform == "ohos" &&
+    val ohosEditor = com.tencent.kuikly.compose.ui.platform.LocalConfiguration.current.platform == "ohos"
+    val deferRange = ohosEditor &&
         recovered?.focused == true && recovered.start != recovered.end
     val activeWindow by rememberUpdatedState(windowActive)
     val imeShown by rememberUpdatedState(keyboardHeight > 0.dp)
@@ -3082,7 +3084,7 @@ private fun MessageInputBar(
         if (editorMemory != null) snapshotFlow {
             val state = emojiEditor.state
             if (nativeComposition?.value == true || state.composition != null) null else ChatEdit(
-                state.text.toString(), state.selection.start, state.selection.end, inputFocused || restoreFocus
+                state.text.toString(), state.selection.start, state.selection.end, inputFocused || restoreFocus || resumePending
             )
         }.collect { editorMemory.publish(channelId, it) }
     }
@@ -3106,8 +3108,8 @@ private fun MessageInputBar(
     // 也跟着 focusRequestNonce 重跑：pendingAutoFocus 只在文本框真的拿到焦点时才归零，
     // 上一次没落地就还是 true——再置一次 true 不是变化，这个 effect 就不会重跑，
     // 于是"第二次请求焦点"悄悄丢掉了。
-    LaunchedEffect(voiceMode, pendingAutoFocus, focusRequestNonce, stickerSearchActive) {
-        if (!voiceMode && pendingAutoFocus && !stickerSearchActive) {
+    LaunchedEffect(voiceMode, pendingAutoFocus, focusRequestNonce, stickerSearchActive, ohosEditor && windowActive) {
+        if ((!ohosEditor || windowActive) && !voiceMode && pendingAutoFocus && !stickerSearchActive) {
             // 等 textarea 完成组合并挂上原生输入视图，再请求焦点。焦点先到位、
             // 随后 show() 才能把软键盘唤起（先 show 后 focus 会被忽略）。
             delay(80)
@@ -3129,6 +3131,45 @@ private fun MessageInputBar(
         }
     }
     val hostVisible = displayedPanelMode != InputPanelMode.NONE || pendingPanelMode != null || reservePanelHost
+    // ArkUI detaches RichEditor on window blur while Compose may still report focus.
+    // Re-arm only an editor that owned focus before the switch.
+    val resumeEditor = remember(channelId, emojiEditor) { EditorReactivation() }
+    val blocked = voiceMode || hostVisible || stickerSearchActive || com.gearui.overlay.isEditorBlockedByModal()
+    LaunchedEffect(windowActive, blocked, resumeEditor) {
+        if (!ohosEditor) return@LaunchedEffect
+        val state = emojiEditor.state
+        val composing = state.composition != null || editorMemory?.composing(channelId) == true
+        val owned = inputFocused || resumePending
+        if (blocked || composing) resumePending = false
+        val resume = resumeEditor.transition(windowActive, owned, blocked || composing)
+        if (!windowActive && owned && !blocked && !composing) {
+            // Retain intent for persistence and a second switch during the next request.
+            resumePending = true
+            if (inputFocused) focusManager.clearFocus(force = true)
+        }
+        if (!resume) return@LaunchedEffect
+        val before = state.text.toString()
+        val range = state.selection
+        fun unchanged() = activeWindow && state.text.toString() == before &&
+            state.composition == null && editorMemory?.composing(channelId) != true
+        androidx.compose.runtime.withFrameNanos { }
+        if (!unchanged() || state.selection != range) {
+            resumePending = false
+            return@LaunchedEffect
+        }
+        if (inputFocused) {
+            resumePending = false
+            return@LaunchedEffect
+        }
+        inputFocusRequester.requestFocus()
+        kotlinx.coroutines.withTimeoutOrNull(500) { snapshotFlow { inputFocused }.first { it } }
+        resumePending = false
+        if (!inputFocused || !unchanged()) return@LaunchedEffect
+        keyboardController?.show()
+        delay(150)
+        if (inputFocused && unchanged() && state.selection.collapsed && state.selection.end == before.length &&
+            range != state.selection) state.edit { selection = range }
+    }
     // 过渡期间用键盘高度撑起面板区域，使输入框位置保持不动；panel 显示时 bottom padding 切换为 collapsed inset
     val effectivePanelHeight = ((lastKeyboardHeight - panelTopSpacing.value).coerceAtLeast(panelHostHeight.value)).dp
     val obstacle = LocalComposerAvoidance.current
