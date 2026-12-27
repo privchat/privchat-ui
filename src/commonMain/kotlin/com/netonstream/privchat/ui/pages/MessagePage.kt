@@ -557,6 +557,7 @@ fun MessagePage(
     var nextCursor by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
     var requested by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
     var pendingFocusLocalId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+    var maskReady by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
     var highlightMessageId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
     var lastSeenLastId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
 
@@ -569,6 +570,7 @@ fun MessagePage(
 
     fun requestJump(id: ULong) {
         if (!hasInitialLoadCompleted) return
+        maskReady = null
         highlightMessageId = null
         pendingFocusLocalId = null
         jumpPending = true
@@ -595,14 +597,26 @@ fun MessagePage(
 
     LaunchedEffect(channel.channelId, pendingFocusLocalId) {
         val id = pendingFocusLocalId ?: return@LaunchedEffect
+        // Give layout and scroll acknowledgement separate time budgets.
         snapshotFlow { active }.first { it }
-        val visible = kotlinx.coroutines.withTimeoutOrNull(3000) {
-            val index = snapshotFlow {
+        val index = kotlinx.coroutines.withTimeoutOrNull(3000) {
+            snapshotFlow {
                 val rows = currentRows
                 if (listState.layoutInfo.totalItemsCount < rows.size) -1 else rows.indexOfFirst { it.id == id }
             }.first { it >= 0 }
+        }
+        val visible = if (index == null) false else try {
             listState.scrollToItem(index)
-            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == id.toLong() } }.first { it }
+            kotlinx.coroutines.withTimeoutOrNull(3000) {
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == id.toLong() } }.first { it }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            // A user drag can interrupt scrollToItem without disposing the page.
+            if (pendingFocusLocalId == id) {
+                pendingFocusLocalId = null
+                jumpPending = false
+            }
+            throw cancel
         }
         if (visible == true) {
             follow.userScrolled(false, Float.MAX_VALUE)
@@ -614,9 +628,16 @@ fun MessagePage(
         jumpPending = false
     }
     LaunchedEffect(channel.channelId, highlightMessageId) {
-        if (highlightMessageId != null) {
-            delay(800)
+        val id = highlightMessageId ?: return@LaunchedEffect
+        // Visibility in lazy layout precedes composition of the actual bubble.
+        // Start the hold only once the overlay has entered a frame.
+        val shown = kotlinx.coroutines.withTimeoutOrNull(3000) {
+            snapshotFlow { maskReady == id }.first { it }
+        }
+        if (shown == true && maskReady == id) delay(800)
+        if (highlightMessageId == id) {
             highlightMessageId = null
+            maskReady = null
         }
     }
     val allGroupMembers by PrivChat.groupMembers.collectAsState()
@@ -1517,6 +1538,7 @@ fun MessagePage(
                                 },
                                 onReplyClick = ::requestJump,
                                 isHighlighted = highlightMessageId == message.id,
+                                onHighlightFrame = { if (highlightMessageId == it) maskReady = it },
                                 canPin = canPinMessages,
                                 isPinned = pinnedMessageIds.contains(message.serverMessageId),
                                 canUnpin = pinnedMessages.firstOrNull { it.messageId == message.serverMessageId }
@@ -2178,6 +2200,7 @@ private fun MessageRow(
     senderLabelOf: ((ULong) -> String)? = null,
     onReplyClick: ((ULong) -> Unit)? = null,
     isHighlighted: Boolean = false,
+    onHighlightFrame: (ULong) -> Unit,
     /** 群主/管理员可在该群置顶消息（DM / 普通成员为 false）。 */
     canPin: Boolean = false,
     /** 该消息当前是否已被置顶。 */
@@ -2454,6 +2477,12 @@ private fun MessageRow(
                             channelDisplayName = channelDisplayName,
                             redPacketStatusOf = redPacketStatusOf,
                         )
+                    }
+                    if (isHighlighted && flashAlpha > 0f) {
+                        LaunchedEffect(message.id) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            onHighlightFrame(message.id)
+                        }
                     }
                     if (flashAlpha > 0f) {
                         Box(
