@@ -64,6 +64,9 @@ import com.gearui.foundation.keyboard.keyboardDismissExempt
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
 import com.gearui.components.timeline.Timeline
+import com.gearui.components.timeline.TimelineDirection
+import com.gearui.components.timeline.TimelinePaging
+import com.gearui.components.timeline.TimelineFollow
 import com.gearui.components.timeline.TimelinePage
 import com.gearui.foundation.primitives.ScrollView
 import com.gearui.foundation.typography.IconSizes
@@ -547,29 +550,73 @@ fun MessagePage(
     val mentionSpans = remember(channel.channelId) { mutableStateListOf<MentionSpan>() }
     // REPLY_SPEC：长按【回复】后进入回复态；onSend 发送时把 serverMessageId 透传给 SDK。
     var pendingReply by remember(channel.channelId) { mutableStateOf<MessageEntry?>(null) }
-    // REPLY_SPEC §4.3：点击引用摘要后滚动到原消息并短暂高亮；800ms 后自动清除。
+    val paging = remember(channel.channelId) { TimelinePaging<ULong>() }
+    val follow = remember(channel.channelId) { TimelineFollow() }
+    val active by rememberUpdatedState(LocalChatWindowActive.current)
+    val currentRows by rememberUpdatedState(sortedMessages)
+    var nextCursor by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+    var requested by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+    var pendingFocusLocalId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
     var highlightMessageId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
-    LaunchedEffect(highlightMessageId) {
+    var lastSeenLastId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+
+    fun installWindow(window: ChatTimelineWindow) {
+        paging.reset()
+        nextCursor = window.next
+        PrivChat.updateMessages(channel.channelId, window.rows)
+        pendingFocusLocalId = window.anchor.id
+    }
+
+    fun requestJump(id: ULong) {
+        if (!hasInitialLoadCompleted) return
+        highlightMessageId = null
+        pendingFocusLocalId = null
+        jumpPending = true
+        requested = id
+    }
+
+    LaunchedEffect(channel.channelId, requested) {
+        val id = requested ?: return@LaunchedEffect
+        val cached = currentRows.firstOrNull { it.serverMessageId == id }
+        if (cached?.isRevoked == true) {
+            jumpPending = false
+            Toast.error(strings.globalSearchAnchorMissing)
+        } else if (cached != null) {
+            pendingFocusLocalId = cached.id
+        } else {
+            val window = loadChatTimelineWindow(channel.channelId, channel.channelType, id)
+            if (window != null) installWindow(window) else {
+                jumpPending = false
+                Toast.error(strings.globalSearchAnchorMissing)
+            }
+        }
+        requested = null
+    }
+
+    LaunchedEffect(channel.channelId, pendingFocusLocalId) {
+        val id = pendingFocusLocalId ?: return@LaunchedEffect
+        snapshotFlow { active }.first { it }
+        val visible = kotlinx.coroutines.withTimeoutOrNull(3000) {
+            val index = snapshotFlow {
+                val rows = currentRows
+                if (listState.layoutInfo.totalItemsCount < rows.size) -1 else rows.indexOfFirst { it.id == id }
+            }.first { it >= 0 }
+            listState.scrollToItem(index)
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == id.toLong() } }.first { it }
+        }
+        if (visible == true) {
+            follow.userScrolled(false, Float.MAX_VALUE)
+            highlightMessageId = id
+            initialPositioned = true
+            lastSeenLastId = currentRows.lastOrNull()?.id
+        } else Toast.error(strings.globalSearchAnchorMissing)
+        pendingFocusLocalId = null
+        jumpPending = false
+    }
+    LaunchedEffect(channel.channelId, highlightMessageId) {
         if (highlightMessageId != null) {
             delay(800)
             highlightMessageId = null
-        }
-    }
-    // spec §5：跳转锚（本地行 id）。窗口装载后由下方 effect 消费：滚动 + 高亮。
-    var pendingFocusLocalId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
-    // spec §5：跳转窗口就绪后定位 anchor（复用 reply 的滚动+高亮原语），一次性消费。
-    LaunchedEffect(messages, pendingFocusLocalId) {
-        val focusId = pendingFocusLocalId ?: return@LaunchedEffect
-        val idx = messages.indexOfFirst { it.id == focusId }
-        if (idx >= 0) {
-            // Hydrating the anchor prepends rows; wait until the lazy layout owns that window.
-            snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it >= messages.size }
-            listState.scrollToItem(idx)
-            highlightMessageId = focusId
-            pendingFocusLocalId = null
-            // 已定位到 anchor：声明初始定位完成 + 解除滚底抑制，后续新消息走常规近底逻辑。
-            initialPositioned = true
-            jumpPending = false
         }
     }
     val allGroupMembers by PrivChat.groupMembers.collectAsState()
@@ -650,7 +697,6 @@ fun MessagePage(
      * 抵掉一条。
      */
     var selfSendsAwaitingRender by remember(channel.channelId) { mutableStateOf(0) }
-    var lastSeenLastId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
 
     // 60秒自动停止
     LaunchedEffect(voiceRecordingState) {
@@ -687,26 +733,9 @@ fun MessagePage(
             // spec §5：搜索命中跳转——先 around 回填服务端上下文，再从本地按显示排序
             // 读窗口渲染（本地重查是渲染真源）；anchor 不可见（撤回/删除/越权）时降级
             // 为常规最近窗口并提示。
-            val focusWindow = withContext(Dispatchers.Default) {
-                PrivChat.client.getMessagesAround(
-                    channel.channelId, channel.channelType, initialFocusMessageId, 25u, 25u,
-                ).fold(
-                    onSuccess = {
-                        PrivChat.client.getLocalMessagesAround(
-                            channel.channelId, channel.channelType, initialFocusMessageId,
-                        ).getOrNull()
-                    },
-                    onFailure = { null },
-                )
-            }
-            if (!focusWindow.isNullOrEmpty()) {
-                PrivChat.updateMessages(channel.channelId, focusWindow)
-                val anchorRow = focusWindow.firstOrNull { it.serverMessageId == initialFocusMessageId }
-                if (anchorRow != null) {
-                    pendingFocusLocalId = anchorRow.id
-                } else {
-                    jumpPending = false // 兜底：窗口里找不到锚，别卡住初始滚底
-                }
+            val window = loadChatTimelineWindow(channel.channelId, channel.channelType, initialFocusMessageId)
+            if (window != null) {
+                installWindow(window)
             } else {
                 jumpPending = false // anchor 不可见，降级常规窗口 → 恢复初始滚底
                 onError?.invoke(strings.globalSearchAnchorMissing)
@@ -940,6 +969,7 @@ fun MessagePage(
         val index = target.resolve(sortedMessages.size) { sortedMessages[it].id.toLong() }
         listState.scrollToItem(index, target.offsetAt(scrollDensity))
         lastSeenLastId = sortedMessages.last().id
+        if (listState.canScrollForward) follow.userScrolled(false, Float.MAX_VALUE)
         scrollRestored = true
     }
 
@@ -987,8 +1017,15 @@ fun MessagePage(
         }
     }
 
+    val editorCovered by rememberUpdatedState(com.gearui.overlay.isEditorBlockedByModal())
+    var dragging by remember(channel.channelId) { mutableStateOf(false) }
+    var towardEnd by remember(channel.channelId) { mutableStateOf(false) }
+    fun mayFollow() = initialPositioned && !jumpPending && nextCursor == null &&
+        (restoredPosition == null || scrollRestored) &&
+        follow.shouldFollow(active && !editorCovered, dragging || listState.isScrollInProgress)
+
     // 首次进入直接定位到底部，并在定位完成前隐藏列表，避免看到"从上滚到下"。
-    LaunchedEffect(channel.channelId, sortedMessages.lastOrNull()?.id, sortedMessages.size) {
+    LaunchedEffect(channel.channelId, sortedMessages.lastOrNull()?.id, sortedMessages.size, jumpPending) {
         if (sortedMessages.isEmpty()) return@LaunchedEffect
         // Jump-to-message owns scrolling even when this page was already positioned.
         if (jumpPending) return@LaunchedEffect
@@ -1008,7 +1045,7 @@ fun MessagePage(
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         val nearBottom = sortedMessages.size - 1 - lastVisible <= 3
         val newLastId = sortedMessages[lastIndex].id
-        if (nearBottom) {
+        if (nearBottom && mayFollow()) {
             listState.animateScrollToItem(lastIndex)
             newMsgBubbleCount = 0
         } else if (newLastId != lastSeenLastId && lastSeenLastId != null) {
@@ -1044,40 +1081,53 @@ fun MessagePage(
         }
     }
 
-    // 对方"正在输入"气泡更新时自动滚到底部。
-    // 用最新的 typing 心跳时间戳作为 LaunchedEffect key——只要对方每次心跳都会
-    // 刷新这个值，哪怕气泡短暂隐藏后又重新出现，也能触发新一轮滚动。
-    // （此前用 hasTypingBubble Boolean 作 key，_typingUsers 不主动清理过期条目，
-    // 气泡视觉消失时 Boolean 仍然是 true，下一次对方输入无状态跳变，滚动不触发。）
-    val typingMapForScroll by PrivChat.typingUserIds.collectAsState()
-    val latestPeerTypingMs = typingMapForScroll[channel.channelId]?.values?.maxOrNull() ?: 0L
-    LaunchedEffect(channel.channelId, latestPeerTypingMs) {
-        if (latestPeerTypingMs <= 0L || sortedMessages.isEmpty()) return@LaunchedEffect
-        // 仅当用户已在底部附近时才跟随 typing 气泡滚动，否则对方心跳会把用户的上滑手势强行拽回底部。
-        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        val totalItems = sortedMessages.size // 不含 typing 气泡本身
-        if (totalItems - 1 - lastVisible <= 3) {
-            listState.animateScrollToItem(sortedMessages.size)
+    // Kuikly native scrolling can bypass interactionSource. Observe without consuming
+    // the pointer, before dismissing the keyboard changes the viewport.
+    val intent = Modifier.pointerInput(channel.channelId) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var last = down.position
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val moved = change.position - last
+                    if (kotlin.math.abs(moved.y) <= 10f) continue
+                    if (!dragging && kotlin.math.abs(moved.x) >= kotlin.math.abs(moved.y)) break
+                    last = change.position
+                    dragging = true
+                    towardEnd = moved.y < 0f
+                    follow.userScrolled(false, Float.MAX_VALUE)
+                }
+            } finally {
+                dragging = false
+            }
         }
     }
-
-    // A keyboard belonging to a covering pane must never move the conversation.
-    // Preserve the reading position when the user has scrolled up into history.
+    LaunchedEffect(channel.channelId, scrollDensity) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            if (!towardEnd || dragging || jumpPending || tail == null || tail.index < currentRows.lastIndex) null
+            else (tail.offset + tail.size - layout.viewportEndOffset).coerceAtLeast(0) / scrollDensity
+        }.collect { distance ->
+            if (distance != null) {
+                follow.userScrolled(true, distance)
+                if (follow.following) towardEnd = false
+            }
+        }
+    }
+    // Observe measured height, including streamed edits to the same row and the typing footer.
     val keyboardVisible = runtimeEnv.keyboard.visible
-    val editorCovered = com.gearui.overlay.isEditorBlockedByModal()
-    LaunchedEffect(keyboardVisible) {
-        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: return@LaunchedEffect
-        if (keyboardVisible && !editorCovered && sortedMessages.isNotEmpty() &&
-            sortedMessages.lastIndex - lastVisible <= 3
-        ) {
-            listState.animateScrollToItem(sortedMessages.size - 1)
-        }
-    }
-
-    // 表情/+ 面板弹起时同样滚到底部（面板是应用内的 layout 变化，没有系统 inset 事件）
-    LaunchedEffect(hasOpenInputPanel) {
-        if (hasOpenInputPanel && sortedMessages.isNotEmpty()) {
-            listState.animateScrollToItem(sortedMessages.size - 1)
+    LaunchedEffect(channel.channelId, keyboardVisible, hasOpenInputPanel, active, editorCovered) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            Triple(layout.viewportEndOffset, tail?.key, tail?.size)
+        }.collect {
+            if (mayFollow() && currentRows.isNotEmpty() && listState.canScrollForward) {
+                listState.scrollToItem(currentRows.size)
+            }
         }
     }
 
@@ -1205,19 +1255,7 @@ fun MessagePage(
                         },
                         onSelected = { _, index ->
                             val pin = openedPins.getOrNull(index)
-                            if (pin != null) scope.launch {
-                                val window = withContext(Dispatchers.Default) {
-                                    PrivChat.client.getMessagesAround(channel.channelId, channel.channelType, pin.messageId, 25u, 25u)
-                                        .fold(onSuccess = { PrivChat.client.getLocalMessagesAround(channel.channelId, channel.channelType, pin.messageId).getOrNull() },
-                                            onFailure = { null })
-                                }
-                                val anchor = GroupPinPolicy.sourceAnchor(channel.channelId, pin.messageId, window)
-                                if (anchor != null && window != null) {
-                                    jumpPending = true
-                                    PrivChat.updateMessages(channel.channelId, window)
-                                    pendingFocusLocalId = anchor.id
-                                } else Toast.error(strings.globalSearchAnchorMissing)
-                            }
+                            if (pin != null) requestJump(pin.messageId)
                         },
                     )
                 },
@@ -1278,50 +1316,47 @@ fun MessagePage(
                                 .orEmpty()
                         }
 
-                        // SDK-HISTORY-5：上滑到顶加载更早历史。读本地为渲染真源，触界时由 SDK
-                        // 用 get 补缺口回填本地并 prepend；reachedBeginning 由 **SDK 持久化的
-                        // hasMoreBefore** 驱动（非 UI 猜测），按 channel 重置；稳定 key 让 prepend
-                        // 后视图锚点自动保持。
-                        var loadingOlder by remember(channel.channelId) { mutableStateOf(false) }
-                        var reachedBeginning by remember(channel.channelId) { mutableStateOf(false) }
-                        if (onLoadOlder != null) {
-                            // ⚠️ 这个 effect **只能**按 channel 存活，绝不能把滚动位置或列表长度
-                            // 当 key。
-                            //
-                            // 之前的写法是 `LaunchedEffect(firstVisibleIdx, sortedMessages.size,
-                            // reachedBeginning)`：触界发起加载后，用户手指还在滑，`firstVisibleIdx`
-                            // 立刻从 1 变成 0 —— effect 因 key 变化被取消，正挂起的 onLoadOlder 一起
-                            // 被取消，末尾的 `loadingOlder = false` 再也执行不到。于是标志位永久卡在
-                            // true，该会话的翻页彻底死掉：服务端一直回 hasMore=true，用户却再也拉不到
-                            // 更早的消息。实测日志：`idx=1 loading=false` 紧接 `idx=0 loading=true`，
-                            // 而 SDK 侧一行都没打——调用在挂起点被取消了。
-                            //
-                            // 用 snapshotFlow 观察位置：effect 本身不随滚动重启，加载得以跑完。
-                            val messagesState = rememberUpdatedState(sortedMessages)
-                            val initDoneState = rememberUpdatedState(hasInitialLoadCompleted)
-                            LaunchedEffect(channel.channelId, onLoadOlder) {
-                                snapshotFlow { listState.firstVisibleItemIndex }
-                                    .collect { idx ->
-                                        val rows = messagesState.value
-                                        if (idx > 1 || loadingOlder || reachedBeginning ||
-                                            rows.isEmpty() || !initDoneState.value
-                                        ) return@collect
-                                        val oldest = rows.firstOrNull { it.serverMessageId != null }
-                                            ?.serverMessageId ?: return@collect
-                                        loadingOlder = true
-                                        try {
-                                            onLoadOlder.invoke(
-                                                channel.channelId,
-                                                channel.channelType,
-                                                oldest,
-                                            ).onSuccess { (count, hasMore) ->
-                                                if (!hasMore || count == 0) reachedBeginning = true
-                                            }
-                                        } finally {
-                                            // 即使这一轮被取消也必须复位，否则一次取消就让翻页永久失效。
-                                            loadingOlder = false
-                                        }
+                        val older by rememberUpdatedState(onLoadOlder)
+                        val edge by rememberUpdatedState(remember(sortedMessages, nextCursor) {
+                            nextCursor?.let { cursor -> sortedMessages.indexOfFirst { it.serverMessageId == cursor } }
+                        })
+                        LaunchedEffect(channel.channelId) {
+                            snapshotFlow {
+                                if (active && initialPositioned && hasInitialLoadCompleted && !jumpPending &&
+                                    listState.firstVisibleItemIndex <= 1 && older != null
+                                ) currentRows.firstNotNullOfOrNull { it.serverMessageId } else null
+                            }.collect { cursor ->
+                                val load = older ?: return@collect
+                                val ticket = paging.begin(TimelineDirection.Older, cursor ?: return@collect)
+                                    ?: return@collect
+                                try {
+                                    load(channel.channelId, channel.channelType, ticket.cursor).onSuccess { (_, more) ->
+                                        paging.finish(ticket, more)
                                     }
+                                } finally {
+                                    paging.cancel(ticket)
+                                }
+                            }
+                        }
+                        LaunchedEffect(channel.channelId) {
+                            snapshotFlow {
+                                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                val boundary = edge ?: -1
+                                if (active && !jumpPending && boundary >= 0 && last >= boundary - 1) nextCursor else null
+                            }.collect { cursor ->
+                                val ticket = paging.begin(TimelineDirection.Newer, cursor ?: return@collect)
+                                    ?: return@collect
+                                try {
+                                    val page = loadChatTimelineWindow(channel.channelId, channel.channelType, ticket.cursor)
+                                        ?: return@collect
+                                    if (paging.finish(ticket, page.next != null)) {
+                                        nextCursor = page.next
+                                        PrivChat.updateMessages(channel.channelId, page.rows)
+                                        lastSeenLastId = PrivChat.cachedMessages(channel.channelId).lastOrNull()?.id
+                                    }
+                                } finally {
+                                    paging.cancel(ticket)
+                                }
                             }
                         }
 
@@ -1336,7 +1371,7 @@ fun MessagePage(
                                     peerName = channel.displayName,
                                 )
                             },
-                            modifier = Modifier
+                            modifier = intent
                                 .fillMaxSize()
                                 .alpha(if (sortedMessages.isEmpty() || (initialPositioned && (restoredPosition == null || scrollRestored))) 1f else 0f),
                             state = listState,
@@ -1474,15 +1509,7 @@ fun MessagePage(
                                         )
                                     }
                                 },
-                                onReplyClick = { target ->
-                                    val idx = sortedMessages.indexOf(target)
-                                    if (idx >= 0) {
-                                        scope.launch {
-                                            listState.animateScrollToItem(idx)
-                                            highlightMessageId = target.id
-                                        }
-                                    }
-                                },
+                                onReplyClick = ::requestJump,
                                 isHighlighted = highlightMessageId == message.id,
                                 canPin = canPinMessages,
                                 isPinned = pinnedMessageIds.contains(message.serverMessageId),
@@ -1545,6 +1572,7 @@ fun MessagePage(
                         onClick = {
                             scope.launch {
                                 if (sortedMessages.isNotEmpty()) {
+                                    follow.returnToEnd()
                                     listState.animateScrollToItem(sortedMessages.size - 1)
                                 }
                                 newMsgBubbleCount = 0
@@ -2142,7 +2170,7 @@ private fun MessageRow(
     onReply: ((MessageEntry) -> Unit)? = null,
     replyLookup: ((String) -> MessageEntry?)? = null,
     senderLabelOf: ((ULong) -> String)? = null,
-    onReplyClick: ((MessageEntry) -> Unit)? = null,
+    onReplyClick: ((ULong) -> Unit)? = null,
     isHighlighted: Boolean = false,
     /** 群主/管理员可在该群置顶消息（DM / 普通成员为 false）。 */
     canPin: Boolean = false,
@@ -2400,8 +2428,8 @@ private fun MessageRow(
                                 original = original,
                                 isSelf = isSelf,
                                 senderLabelOf = senderLabelOf,
-                                onClick = if (original != null && onReplyClick != null) {
-                                    { onReplyClick.invoke(original) }
+                                onClick = if (onReplyClick != null) {
+                                    { replyId.toULongOrNull()?.let(onReplyClick) }
                                 } else null,
                             )
                         }
