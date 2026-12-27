@@ -63,7 +63,8 @@ import com.netonstream.privchat.ui.i18n.historySummary
 import com.gearui.foundation.keyboard.keyboardDismissExempt
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.components.timeline.Timeline
+import com.gearui.components.timeline.TimelinePage
 import com.gearui.foundation.primitives.ScrollView
 import com.gearui.foundation.typography.IconSizes
 import com.gearui.foundation.avatar.AvatarSizeTokens
@@ -1324,200 +1325,198 @@ fun MessagePage(
                             }
                         }
 
-                        GearLazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(if (sortedMessages.isEmpty() || (initialPositioned && (restoredPosition == null || scrollRestored))) 1f else 0f),
-                            state = listState,
-                        ) {
-                            items(
-                                count = sortedMessages.size,
-                                key = { sortedMessages[it].id.toLong() },
-                            ) { index ->
-                                val message = sortedMessages[index]
-                                val isSelf = currentUserId?.let { message.isSelf(it) } ?: false
-                                val previous = if (index > 0) sortedMessages[index - 1] else null
-                                val senderDisplayName = if (!channel.isDm && !isSelf) {
-                                    resolveGroupMessageSenderName(
-                                        message.fromUid,
-                                        channel.channelId,
-                                        allGroupMembers,
-                                        knownUsers,
-                                    )
-                                } else {
-                                    channel.displayName.ifBlank { message.fromUid.toString() }
-                                }
-
-                                // UX-11 时间合并 + UX-5 跨日分隔线（日期优先于时间）
-                                MessageGroupDivider(previous = previous, current = message)
-
-                                if (unreadDividerAnchorId == message.id && initialUnreadSnapshot > 0) {
-                                    UnreadDivider(count = initialUnreadSnapshot)
-                                }
-
-                                val senderMember = if (!channel.isDm && !isSelf) {
-                                    groupMembersForChannel.firstOrNull { it.userId == message.fromUid }
-                                } else null
-                                MessageRow(
-                                    message = message,
-                                    isSelf = isSelf,
-                                    showAvatar = !channel.isDm || !isSelf,
-                                    channelDisplayName = channel.displayName,
-                                    senderDisplayName = senderDisplayName,
-                                    showSenderName = !channel.isDm && !isSelf,
-                                    senderRole = senderMember?.role?.takeIf { it == 1 || it == 2 },
-                                    senderAvatarUrl = when {
-                                        channel.isDm && !isSelf ->
-                                            channel.avatarUrl ?: channel.peerAvatarUrl
-                                        else -> senderMember?.avatar?.takeIf { it.isNotBlank() }
-                                    },
-                                    redPacketStatusOf = { redPacketStatusMap[it] ?: 0 },
-                                    // 只有自己撤回的文本、且还在时限内，才给「重新编辑」。
-                                    onReEdit = if (isSelf && message.isRevoked) {
-                                        RecallDrafts.peek(message.id)?.let { original ->
-                                            {
-                                                val consumed = RecallDrafts.consume(message.id)
-                                                if (consumed != null) {
-                                                    // 输入框里已经有字就接在后面，不要把用户
-                                                    // 正在写的东西冲掉。
-                                                    inputText = if (inputText.isBlank()) {
-                                                        consumed
-                                                    } else {
-                                                        inputText.trimEnd() + " " + consumed
-                                                    }
-                                                    composerFocusNonce += 1
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onAvatarClick = if (!isSelf) onAvatarClick else null,
-                                    onPageLinkClick = onPageLinkClick?.takeIf {
-                                        val target = message.pageLinks().singleOrNull()
-                                        val recipient = target?.params?.get("recipient_id")
-                                        target?.route != "workspace.task" || (channel.isDm && !isSelf &&
-                                            (message.fromUid == 1uL || (peerUserId == message.fromUid && peerUserType?.toInt() == 3)) &&
-                                            (recipient == null || recipient == currentUserId?.toString()))
-                                    },
-                                    onMentionClick = onAvatarClick?.let { open ->
-                                        { userId, name ->
-                                            // 名字优先，SDK 给的 userId 兜底——顺序是刻意的。
-                                            //
-                                            // SDK 把第 N 个 @ 配给 mentioned_user_ids 的第 N 项
-                                            // （privchat-sdk message_content.rs 的 scan_entities）。
-                                            // 文本里只要多一个不是提及的 `@xxx`，后面每一个 @ 都会
-                                            // 错位配到别人身上——点 @张三 打开李四的资料，比复制更糟，
-                                            // 因为它看起来是对的。名字是用户实际点到的那串字符，
-                                            // 群成员里唯一匹配时它比位置更可信。
-                                            // 同名多人 / 成员改过名 → 匹配不到，退回 userId。
-                                            val byName = groupMembersForChannel
-                                                .filter { it.displayName == name }
-                                                .singleOrNull()
-                                                ?.userId
-                                            val resolved = byName ?: userId
-                                            if (resolved != null) open(resolved)
-                                        }
-                                    },
-                                    onAvatarLongPress = if (!channel.isDm && !isSelf) { userId, name ->
-                                        val ins = appendMention(inputText, name, userId)
-                                        inputText = ins.text
-                                        mentionSpans.add(ins.span)
-                                        mentionAtIndex = null
-                                    } else null,
-                                    peerReadPts = peerReadPts,
-                                    reactions = messageReactions[message.id].orEmpty(),
-                                    selfUserId = currentUserId,
-                                    selfAvatar = selfAvatar,
-                                    onRequestForward = onRequestForward,
-                                    onReportMessage = onReportMessage,
-                                    onVideoPreview = onVideoPreview,
-                                    onImagePreview = onImagePreview,
-                                    onRedPacketClick = onRedPacketClick,
-                                    onMoneyTransferClick = onMoneyTransferClick,
-                                    onReply = { target ->
-                                        if (target.serverMessageId == null) {
-                                            Toast.error(strings.messageOriginalNotSentYet)
-                                        } else {
-                                            pendingReply = target
-                                            // 🔴 每次都要焦点，不能只在"进入回复态"时要。
-                                            //
-                                            // 长按菜单本身会收键盘（弹层默认如此），所以从菜单里
-                                            // 点回复，键盘必须由这里还回来。而如果只看
-                                            // pendingReply 从 null 变成非 null，第二次回复就没
-                                            // 有变化可言——已经在回复态里再回复另一条，键盘就
-                                            // 再也不回来了。
-                                            composerFocusNonce += 1
-                                        }
-                                    },
-                                    replyLookup = { serverId -> messagesByServerId[serverId] },
-                                    senderLabelOf = { uid ->
-                                        when {
-                                            uid == currentUserId -> strings.messageSenderSelf
-                                            channel.isDm -> channel.displayName.ifBlank { uid.toString() }
-                                            // 走全局唯一入口（IDENTITY_STORE_SPEC §5.2：
-                                            // remark > nickname > username > uid）。
-                                            // 这里曾经只查 groupMembersForChannel，发言人不在
-                                            // 已加载的成员列表里就直接显示 uid——而 user 实体
-                                            // 同步维护的那张表里其实有他的名字，只是没人去读。
-                                            else -> resolveGroupMessageSenderName(
-                                                uid,
-                                                channel.channelId,
-                                                allGroupMembers,
-                                                knownUsers,
-                                            )
-                                        }
-                                    },
-                                    onReplyClick = { target ->
-                                        val idx = sortedMessages.indexOf(target)
-                                        if (idx >= 0) {
-                                            scope.launch {
-                                                listState.animateScrollToItem(idx)
-                                                highlightMessageId = target.id
-                                            }
-                                        }
-                                    },
-                                    isHighlighted = highlightMessageId == message.id,
-                                    canPin = canPinMessages,
-                                    isPinned = pinnedMessageIds.contains(message.serverMessageId),
-                                    canUnpin = pinnedMessages.firstOrNull { it.messageId == message.serverMessageId }
-                                        ?.let(::canUnpinMessage) ?: false,
-                                    onPinMessage = { target, pin ->
-                                        val serverId = target.serverMessageId
-                                        if (serverId == null) {
-                                            Toast.error(strings.messageOriginalNotSentYet)
-                                        } else if (canPinMessages && (pin || pinnedMessages.firstOrNull {
-                                                it.messageId == serverId
-                                            }?.let(::canUnpinMessage) == true)) {
-                                            scope.launch {
-                                                withContext(Dispatchers.Default) {
-                                                    // 群聊 channelId == groupId（同值）。
-                                                    PrivChat.client.groupPinMessage(
-                                                        groupId = channel.channelId,
-                                                        channelId = channel.channelId,
-                                                        messageId = serverId,
-                                                        pinned = pin,
-                                                    )
-                                                }.onSuccess {
-                                                    refreshPinnedMessages()
-                                                    Toast.success(
-                                                        if (pin) strings.messagePinSuccess
-                                                        else strings.messageUnpinSuccess
-                                                    )
-                                                }.onFailure { error ->
-                                                    Toast.error(GroupUiError.message(error, strings.networkError))
-                                                }
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                            item {
+                        val timeline = remember(channel.channelId, sortedMessages) {
+                            TimelinePage(sortedMessages) { it.id.toLong() }
+                        }
+                        Timeline(
+                            page = timeline,
+                            footer = {
                                 TypingBubble(
                                     channelId = channel.channelId,
                                     peerName = channel.displayName,
                                 )
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(if (sortedMessages.isEmpty() || (initialPositioned && (restoredPosition == null || scrollRestored))) 1f else 0f),
+                            state = listState,
+                        ) { index, message ->
+                            val isSelf = currentUserId?.let { message.isSelf(it) } ?: false
+                            val previous = if (index > 0) sortedMessages[index - 1] else null
+                            val senderDisplayName = if (!channel.isDm && !isSelf) {
+                                resolveGroupMessageSenderName(
+                                    message.fromUid,
+                                    channel.channelId,
+                                    allGroupMembers,
+                                    knownUsers,
+                                )
+                            } else {
+                                channel.displayName.ifBlank { message.fromUid.toString() }
                             }
+
+                            // UX-11 时间合并 + UX-5 跨日分隔线（日期优先于时间）
+                            MessageGroupDivider(previous = previous, current = message)
+
+                            if (unreadDividerAnchorId == message.id && initialUnreadSnapshot > 0) {
+                                UnreadDivider(count = initialUnreadSnapshot)
+                            }
+
+                            val senderMember = if (!channel.isDm && !isSelf) {
+                                groupMembersForChannel.firstOrNull { it.userId == message.fromUid }
+                            } else null
+                            MessageRow(
+                                message = message,
+                                isSelf = isSelf,
+                                showAvatar = !channel.isDm || !isSelf,
+                                channelDisplayName = channel.displayName,
+                                senderDisplayName = senderDisplayName,
+                                showSenderName = !channel.isDm && !isSelf,
+                                senderRole = senderMember?.role?.takeIf { it == 1 || it == 2 },
+                                senderAvatarUrl = when {
+                                    channel.isDm && !isSelf ->
+                                        channel.avatarUrl ?: channel.peerAvatarUrl
+                                    else -> senderMember?.avatar?.takeIf { it.isNotBlank() }
+                                },
+                                redPacketStatusOf = { redPacketStatusMap[it] ?: 0 },
+                                // 只有自己撤回的文本、且还在时限内，才给「重新编辑」。
+                                onReEdit = if (isSelf && message.isRevoked) {
+                                    RecallDrafts.peek(message.id)?.let { original ->
+                                        {
+                                            val consumed = RecallDrafts.consume(message.id)
+                                            if (consumed != null) {
+                                                // 输入框里已经有字就接在后面，不要把用户
+                                                // 正在写的东西冲掉。
+                                                inputText = if (inputText.isBlank()) {
+                                                    consumed
+                                                } else {
+                                                    inputText.trimEnd() + " " + consumed
+                                                }
+                                                composerFocusNonce += 1
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                onAvatarClick = if (!isSelf) onAvatarClick else null,
+                                onPageLinkClick = onPageLinkClick?.takeIf {
+                                    val target = message.pageLinks().singleOrNull()
+                                    val recipient = target?.params?.get("recipient_id")
+                                    target?.route != "workspace.task" || (channel.isDm && !isSelf &&
+                                        (message.fromUid == 1uL || (peerUserId == message.fromUid && peerUserType?.toInt() == 3)) &&
+                                        (recipient == null || recipient == currentUserId?.toString()))
+                                },
+                                onMentionClick = onAvatarClick?.let { open ->
+                                    { userId, name ->
+                                        // 名字优先，SDK 给的 userId 兜底——顺序是刻意的。
+                                        //
+                                        // SDK 把第 N 个 @ 配给 mentioned_user_ids 的第 N 项
+                                        // （privchat-sdk message_content.rs 的 scan_entities）。
+                                        // 文本里只要多一个不是提及的 `@xxx`，后面每一个 @ 都会
+                                        // 错位配到别人身上——点 @张三 打开李四的资料，比复制更糟，
+                                        // 因为它看起来是对的。名字是用户实际点到的那串字符，
+                                        // 群成员里唯一匹配时它比位置更可信。
+                                        // 同名多人 / 成员改过名 → 匹配不到，退回 userId。
+                                        val byName = groupMembersForChannel
+                                            .filter { it.displayName == name }
+                                            .singleOrNull()
+                                            ?.userId
+                                        val resolved = byName ?: userId
+                                        if (resolved != null) open(resolved)
+                                    }
+                                },
+                                onAvatarLongPress = if (!channel.isDm && !isSelf) { userId, name ->
+                                    val ins = appendMention(inputText, name, userId)
+                                    inputText = ins.text
+                                    mentionSpans.add(ins.span)
+                                    mentionAtIndex = null
+                                } else null,
+                                peerReadPts = peerReadPts,
+                                reactions = messageReactions[message.id].orEmpty(),
+                                selfUserId = currentUserId,
+                                selfAvatar = selfAvatar,
+                                onRequestForward = onRequestForward,
+                                onReportMessage = onReportMessage,
+                                onVideoPreview = onVideoPreview,
+                                onImagePreview = onImagePreview,
+                                onRedPacketClick = onRedPacketClick,
+                                onMoneyTransferClick = onMoneyTransferClick,
+                                onReply = { target ->
+                                    if (target.serverMessageId == null) {
+                                        Toast.error(strings.messageOriginalNotSentYet)
+                                    } else {
+                                        pendingReply = target
+                                        // 🔴 每次都要焦点，不能只在"进入回复态"时要。
+                                        //
+                                        // 长按菜单本身会收键盘（弹层默认如此），所以从菜单里
+                                        // 点回复，键盘必须由这里还回来。而如果只看
+                                        // pendingReply 从 null 变成非 null，第二次回复就没
+                                        // 有变化可言——已经在回复态里再回复另一条，键盘就
+                                        // 再也不回来了。
+                                        composerFocusNonce += 1
+                                    }
+                                },
+                                replyLookup = { serverId -> messagesByServerId[serverId] },
+                                senderLabelOf = { uid ->
+                                    when {
+                                        uid == currentUserId -> strings.messageSenderSelf
+                                        channel.isDm -> channel.displayName.ifBlank { uid.toString() }
+                                        // 走全局唯一入口（IDENTITY_STORE_SPEC §5.2：
+                                        // remark > nickname > username > uid）。
+                                        // 这里曾经只查 groupMembersForChannel，发言人不在
+                                        // 已加载的成员列表里就直接显示 uid——而 user 实体
+                                        // 同步维护的那张表里其实有他的名字，只是没人去读。
+                                        else -> resolveGroupMessageSenderName(
+                                            uid,
+                                            channel.channelId,
+                                            allGroupMembers,
+                                            knownUsers,
+                                        )
+                                    }
+                                },
+                                onReplyClick = { target ->
+                                    val idx = sortedMessages.indexOf(target)
+                                    if (idx >= 0) {
+                                        scope.launch {
+                                            listState.animateScrollToItem(idx)
+                                            highlightMessageId = target.id
+                                        }
+                                    }
+                                },
+                                isHighlighted = highlightMessageId == message.id,
+                                canPin = canPinMessages,
+                                isPinned = pinnedMessageIds.contains(message.serverMessageId),
+                                canUnpin = pinnedMessages.firstOrNull { it.messageId == message.serverMessageId }
+                                    ?.let(::canUnpinMessage) ?: false,
+                                onPinMessage = { target, pin ->
+                                    val serverId = target.serverMessageId
+                                    if (serverId == null) {
+                                        Toast.error(strings.messageOriginalNotSentYet)
+                                    } else if (canPinMessages && (pin || pinnedMessages.firstOrNull {
+                                            it.messageId == serverId
+                                        }?.let(::canUnpinMessage) == true)) {
+                                        scope.launch {
+                                            withContext(Dispatchers.Default) {
+                                                // 群聊 channelId == groupId（同值）。
+                                                PrivChat.client.groupPinMessage(
+                                                    groupId = channel.channelId,
+                                                    channelId = channel.channelId,
+                                                    messageId = serverId,
+                                                    pinned = pin,
+                                                )
+                                            }.onSuccess {
+                                                refreshPinnedMessages()
+                                                Toast.success(
+                                                    if (pin) strings.messagePinSuccess
+                                                    else strings.messageUnpinSuccess
+                                                )
+                                            }.onFailure { error ->
+                                                Toast.error(GroupUiError.message(error, strings.networkError))
+                                            }
+                                        }
+                                    }
+                                },
+                            )
                         }
 
                         if (dateHeaderVisible && headerLabel.isNotBlank()) {
