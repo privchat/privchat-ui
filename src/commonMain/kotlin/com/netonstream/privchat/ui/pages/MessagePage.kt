@@ -860,8 +860,12 @@ fun MessagePage(
     // 频道（恢复 presence_changed / typing 的 channel-published 通道）② 重新 fetch 一次对端
     // 当前 presence。不能依赖用户重新进会话。
     val connectionState by PrivChat.connectionState.collectAsState()
+    // A failed edge remains visible while offline. Signal reconnection independently
+    // of the in-flight request so a reconnect during suspension is not lost.
+    var reconnect by remember(channel.channelId) { mutableStateOf(0L) }
     LaunchedEffect(channel.channelId, connectionState) {
         if (connectionState == ConnectionState.Connected) {
+            reconnect++
             refreshPinnedMessages()
             // 频道订阅恢复（typing + presence_changed 都走 channel publish）
             runCatching {
@@ -1324,10 +1328,10 @@ fun MessagePage(
                             snapshotFlow {
                                 if (active && initialPositioned && hasInitialLoadCompleted && !jumpPending &&
                                     listState.firstVisibleItemIndex <= 1 && older != null
-                                ) currentRows.firstNotNullOfOrNull { it.serverMessageId } else null
-                            }.collect { cursor ->
+                                ) currentRows.firstNotNullOfOrNull { it.serverMessageId }?.let { it to reconnect } else null
+                            }.collect { signal ->
                                 val load = older ?: return@collect
-                                val ticket = paging.begin(TimelineDirection.Older, cursor ?: return@collect)
+                                val ticket = paging.begin(TimelineDirection.Older, signal?.first ?: return@collect)
                                     ?: return@collect
                                 try {
                                     load(channel.channelId, channel.channelType, ticket.cursor).onSuccess { (_, more) ->
@@ -1342,9 +1346,11 @@ fun MessagePage(
                             snapshotFlow {
                                 val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                                 val boundary = edge ?: -1
-                                if (active && !jumpPending && boundary >= 0 && last >= boundary - 1) nextCursor else null
-                            }.collect { cursor ->
-                                val ticket = paging.begin(TimelineDirection.Newer, cursor ?: return@collect)
+                                if (active && !jumpPending && boundary >= 0 && last >= boundary - 1) {
+                                    nextCursor?.let { it to reconnect }
+                                } else null
+                            }.collect { signal ->
+                                val ticket = paging.begin(TimelineDirection.Newer, signal?.first ?: return@collect)
                                     ?: return@collect
                                 try {
                                     val page = loadChatTimelineWindow(channel.channelId, channel.channelType, ticket.cursor)
