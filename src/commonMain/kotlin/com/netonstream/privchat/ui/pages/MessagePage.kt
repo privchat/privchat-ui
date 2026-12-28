@@ -550,6 +550,7 @@ fun MessagePage(
     val mentionSpans = remember(channel.channelId) { mutableStateListOf<MentionSpan>() }
     // REPLY_SPEC：长按【回复】后进入回复态；onSend 发送时把 serverMessageId 透传给 SDK。
     var pendingReply by remember(channel.channelId) { mutableStateOf<MessageEntry?>(null) }
+    val feedback = remember(channel.channelId) { TimelineFeedback() }
     val paging = remember(channel.channelId) { TimelinePaging<ULong>() }
     val follow = remember(channel.channelId) { TimelineFollow() }
     val active by rememberUpdatedState(LocalChatWindowActive.current)
@@ -562,6 +563,7 @@ fun MessagePage(
     var lastSeenLastId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
 
     fun installWindow(window: ChatTimelineWindow) {
+        feedback.reset()
         paging.reset()
         nextCursor = window.next
         PrivChat.updateMessages(channel.channelId, window.rows)
@@ -1363,25 +1365,39 @@ fun MessagePage(
                                 }
                             }
                         }
-                        LaunchedEffect(channel.channelId) {
-                            snapshotFlow {
+                        val atNewerEdge by remember(channel.channelId, listState) {
+                            derivedStateOf {
                                 val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
                                 val boundary = edge ?: -1
-                                if (active && !jumpPending && boundary >= 0 && last >= boundary - 1) {
-                                    nextCursor?.let { it to reconnect }
-                                } else null
+                                active && !jumpPending && boundary >= 0 && last >= boundary - 1
+                            }
+                        }
+                        LaunchedEffect(channel.channelId) {
+                            snapshotFlow {
+                                if (atNewerEdge) nextCursor?.let { Triple(it, reconnect, feedback.retryGeneration) }
+                                else null
                             }.collect { signal ->
                                 val ticket = paging.begin(TimelineDirection.Newer, signal?.first ?: return@collect)
                                     ?: return@collect
+                                feedback.start(ticket)
+                                val slowHint = launch {
+                                    delay(1500)
+                                    feedback.slow(ticket)
+                                }
                                 try {
                                     val page = loadChatTimelineWindow(channel.channelId, channel.channelType, ticket.cursor)
-                                        ?: return@collect
+                                    if (page == null) {
+                                        feedback.fail(ticket)
+                                        return@collect
+                                    }
                                     if (paging.finish(ticket, page.next != null)) {
                                         nextCursor = page.next
                                         PrivChat.updateMessages(channel.channelId, page.rows)
                                         lastSeenLastId = PrivChat.cachedMessages(channel.channelId).lastOrNull()?.id
                                     }
                                 } finally {
+                                    slowHint.cancel()
+                                    feedback.end(ticket)
                                     paging.cancel(ticket)
                                 }
                             }
@@ -1574,6 +1590,32 @@ fun MessagePage(
                             )
                         }
 
+                        if (atNewerEdge && voiceRecordingState == VoiceRecordingState.IDLE) {
+                            val failed = feedback.status == TimelineFeedback.Status.Failed
+                            if (failed || feedback.status == TimelineFeedback.Status.Slow) {
+                                Box(Modifier.fillMaxSize().padding(bottom = 12.dp), contentAlignment = Alignment.BottomCenter) {
+                                    val colors = Theme.colors
+                                    val shape = RoundedCornerShape(22.dp)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(shape)
+                                            .background(colors.surface)
+                                            .border(1.dp, colors.mutedForeground.copy(alpha = 0.2f), shape)
+                                            .then(if (failed) Modifier.testTag("timeline.retry").clickable {
+                                                if (atNewerEdge) feedback.retry(nextCursor)
+                                            } else Modifier)
+                                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = if (failed) strings.retry else strings.loading,
+                                            style = Theme.typography.label,
+                                            color = colors.primary,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (dateHeaderVisible && headerLabel.isNotBlank()) {
                             Box(
                                 modifier = Modifier
