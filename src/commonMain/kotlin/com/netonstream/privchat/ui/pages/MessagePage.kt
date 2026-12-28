@@ -554,6 +554,7 @@ fun MessagePage(
     val paging = remember(channel.channelId) { TimelinePaging<ULong>() }
     val follow = remember(channel.channelId) { TimelineFollow() }
     val active by rememberUpdatedState(LocalChatWindowActive.current)
+    val historyFeedback = remember(channel.channelId) { TimelineFeedback() }
     val currentRows by rememberUpdatedState(sortedMessages)
     var nextCursor by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
     var requested by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
@@ -564,6 +565,7 @@ fun MessagePage(
 
     fun installWindow(window: ChatTimelineWindow) {
         feedback.reset()
+        historyFeedback.reset()
         paging.reset()
         nextCursor = window.next
         PrivChat.updateMessages(channel.channelId, window.rows)
@@ -1347,20 +1349,33 @@ fun MessagePage(
                         val edge by rememberUpdatedState(remember(sortedMessages, nextCursor) {
                             nextCursor?.let { cursor -> sortedMessages.indexOfFirst { it.serverMessageId == cursor } }
                         })
-                        LaunchedEffect(channel.channelId) {
-                            snapshotFlow {
+                        val historyCursor by remember(channel.channelId, listState) {
+                            derivedStateOf {
                                 if (active && initialPositioned && hasInitialLoadCompleted && !jumpPending &&
                                     listState.firstVisibleItemIndex <= 1 && older != null
-                                ) currentRows.firstNotNullOfOrNull { it.serverMessageId }?.let { it to reconnect } else null
+                                ) currentRows.firstNotNullOfOrNull { it.serverMessageId } else null
+                            }
+                        }
+                        LaunchedEffect(channel.channelId) {
+                            snapshotFlow {
+                                historyCursor?.let { Triple(it, reconnect, historyFeedback.retryGeneration) }
                             }.collect { signal ->
                                 val load = older ?: return@collect
                                 val ticket = paging.begin(TimelineDirection.Older, signal?.first ?: return@collect)
                                     ?: return@collect
+                                historyFeedback.start(ticket)
+                                val slowHint = launch {
+                                    historyFeedback.showIfSlow(ticket)
+                                }
                                 try {
                                     load(channel.channelId, channel.channelType, ticket.cursor).onSuccess { (_, more) ->
                                         paging.finish(ticket, more)
+                                    }.onFailure {
+                                        historyFeedback.fail(ticket)
                                     }
                                 } finally {
+                                    slowHint.cancel()
+                                    historyFeedback.end(ticket)
                                     paging.cancel(ticket)
                                 }
                             }
@@ -1381,8 +1396,7 @@ fun MessagePage(
                                     ?: return@collect
                                 feedback.start(ticket)
                                 val slowHint = launch {
-                                    delay(1500)
-                                    feedback.slow(ticket)
+                                    feedback.showIfSlow(ticket)
                                 }
                                 try {
                                     val page = loadChatTimelineWindow(channel.channelId, channel.channelType, ticket.cursor)
@@ -1590,33 +1604,19 @@ fun MessagePage(
                             )
                         }
 
-                        if (atNewerEdge && voiceRecordingState == VoiceRecordingState.IDLE) {
-                            val failed = feedback.status == TimelineFeedback.Status.Failed
-                            if (failed || feedback.status == TimelineFeedback.Status.Slow) {
-                                Box(Modifier.fillMaxSize().padding(bottom = 12.dp), contentAlignment = Alignment.BottomCenter) {
-                                    val colors = Theme.colors
-                                    val shape = RoundedCornerShape(22.dp)
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(shape)
-                                            .background(colors.surface)
-                                            .border(1.dp, colors.mutedForeground.copy(alpha = 0.2f), shape)
-                                            .then(if (failed) Modifier.testTag("timeline.retry").clickable {
-                                                if (atNewerEdge) feedback.retry(nextCursor)
-                                            } else Modifier)
-                                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = if (failed) strings.retry else strings.loading,
-                                            style = Theme.typography.label,
-                                            color = colors.primary,
-                                        )
-                                    }
+                        if (voiceRecordingState == VoiceRecordingState.IDLE) {
+                            if (historyCursor != null) {
+                                PagingHint(historyFeedback, strings, history = true) {
+                                    historyFeedback.retry(historyCursor)
+                                }
+                            }
+                            if (atNewerEdge) {
+                                PagingHint(feedback, strings, history = false) {
+                                    if (atNewerEdge) feedback.retry(nextCursor)
                                 }
                             }
                         }
-                        if (dateHeaderVisible && headerLabel.isNotBlank()) {
+                        if (dateHeaderVisible && headerLabel.isNotBlank() && (historyCursor == null || !historyFeedback.visible)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -4408,4 +4408,37 @@ private fun resolveMentionEdit(
             MentionSpan(span.start - removedBefore, span.end - removedBefore, span.userId)
         }
     return output to survivors
+}
+
+@Composable
+private fun PagingHint(
+    feedback: TimelineFeedback,
+    strings: PrivChatStrings,
+    history: Boolean,
+    onRetry: () -> Unit,
+) {
+    val failed = feedback.status == TimelineFeedback.Status.Failed
+    if (feedback.visible) {
+        Box(Modifier.fillMaxSize().padding(vertical = 12.dp), contentAlignment = if (history) Alignment.TopCenter else Alignment.BottomCenter) {
+            val colors = Theme.colors
+            val shape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = Modifier
+                    .clip(shape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.mutedForeground.copy(alpha = 0.2f), shape)
+                    .then(if (failed) Modifier.testTag(if (history) "timeline.history.retry" else "timeline.retry").clickable {
+                        onRetry()
+                    } else Modifier)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (failed) strings.retry else strings.loading,
+                    style = Theme.typography.label,
+                    color = colors.primary,
+                )
+            }
+        }
+    }
 }
