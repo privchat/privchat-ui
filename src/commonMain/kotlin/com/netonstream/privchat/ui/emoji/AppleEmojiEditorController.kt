@@ -27,32 +27,35 @@ class AppleEmojiEditorController internal constructor(
     }
 
     /** Marked text belongs to the IME. Do not cancel it or queue a delayed panel edit. */
-    fun insert(unicode: String): Boolean = edit { text, start, end ->
-        EmojiPanelEdit(text.substring(0, start) + unicode + text.substring(end), start + unicode.length)
-    }
+    fun insert(unicode: String): Boolean = edit(unicode)
 
-    fun deleteBackward(): Boolean = edit { text, start, end ->
-        if (start != end) EmojiPanelEdit(text.removeRange(start, end), start)
-        else {
-            val prefix = text.substring(0, start).dropLastEmojiCluster()
-            EmojiPanelEdit(prefix + text.substring(end), prefix.length)
-        }
-    }
+    fun deleteBackward(): Boolean = edit(null)
 
-    private fun edit(operation: (String, Int, Int) -> EmojiPanelEdit): Boolean {
+    private fun edit(insertion: String?): Boolean {
         if (state.composition != null) return false
-        val range = emojiPanelSelection(state.text, state.selection.start, state.selection.end)
-        val result = operation(state.text, range.first, range.second)
+        val change = emojiPanelChange(state.text, state.selection.start, state.selection.end, insertion)
+        if (change.start == change.end && change.replacement.isEmpty()) return true
         state.edit {
-            replace(0, length, result.text)
-            selection = TextRange(result.cursor)
+            replace(change.start, change.end, change.replacement)
+            selection = TextRange(change.cursor)
         }
-        publishNative(result.text)
+        publishNative(state.text.toString())
         return true
     }
 }
 
-private data class EmojiPanelEdit(val text: String, val cursor: Int)
+internal data class EmojiPanelChange(val start: Int, val end: Int, val replacement: String) {
+    val cursor get() = start + replacement.length
+}
+
+/** Null means backspace. Keep the native edit local even for a long draft. */
+internal fun emojiPanelChange(text: String, start: Int, end: Int, insertion: String?): EmojiPanelChange {
+    val (a, b) = emojiPanelSelection(text, start, end)
+    val from = if (insertion == null && a == b && a > 0) {
+        text.substring(0, a).dropLastEmojiCluster().length
+    } else a
+    return EmojiPanelChange(from, b, insertion.orEmpty())
+}
 
 // Native selections normally lie on grapheme boundaries; never split a surrogate pair even for
 // a programmatic selection. Emoji-aware backspace is delegated to the shared boundary helper.
