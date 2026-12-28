@@ -2,6 +2,8 @@ package com.netonstream.privchat.ui.pages
 
 import com.netonstream.privchat.ui.icons.PrivChatIcons
 import com.netonstream.privchat.ui.emoji.AppleEmojiInput
+import com.netonstream.privchat.ui.emoji.AppleEmojiPicker
+import com.netonstream.privchat.ui.sticker.StickerUiBridge
 import com.netonstream.privchat.ui.emoji.rememberAppleEmojiEditorController
 import com.netonstream.privchat.ui.emoji.appleEmoji
 import com.tencent.kuikly.compose.ui.semantics.testTag
@@ -3650,11 +3652,23 @@ private fun MessageInputBar(
                         .pointerInput(Unit) { detectTapGestures(onTap = {}) }
                 ) {
                     if (displayedPanelMode == InputPanelMode.STICKER || displayedPanelMode == InputPanelMode.EMOJI) {
-                        com.netonstream.privchat.ui.sticker.StickerPanel(onSend = onSticker,
-                            onSearchActiveChange = { active ->
-                                stickerSearchActive = active
-                                if (active) pendingAutoFocus = false
-                            })
+                        // Built-in accounts have no platform sticker catalog.
+                        if (StickerUiBridge.catalog?.session == null) {
+                            AppleEmojiPicker(
+                                onSelect = { emojiEditor.insert(it) },
+                                onDelete = { emojiEditor.deleteBackward() },
+                                deleteLabel = strings.delete,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            com.netonstream.privchat.ui.sticker.StickerPanel(
+                                onSend = onSticker,
+                                onSearchActiveChange = { active ->
+                                    stickerSearchActive = active
+                                    if (active) pendingAutoFocus = false
+                                },
+                            )
+                        }
                     }
 
                     if (displayedPanelMode == InputPanelMode.PLUS) {
