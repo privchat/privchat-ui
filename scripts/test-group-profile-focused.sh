@@ -3,6 +3,7 @@
 # No Gradle, app/native build, device, simulator, SDK transport or DB is started.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+kuikly_version=$(bash "$ROOT/../gearui-kit/scripts/kuikly-android-version.sh")
 CACHE="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 OUT="$ROOT/build/group-profile-focused"
 mkdir -p "$OUT/classes" "$OUT/ui-classes"
@@ -12,15 +13,15 @@ jar() {
     test -n "$result" || { echo "Missing cached dependency: $1" >&2; exit 1; }
     printf '%s' "$result"
 }
-stdlib="$(jar org.jetbrains.kotlin/kotlin-stdlib/2.1.21)"
+stdlib="$(jar org.jetbrains.kotlin/kotlin-stdlib/2.4.21)"
 annotations="$(jar org.jetbrains/annotations/13.0)"
 coroutines="$(jar org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.10.2)"
-compiler="$(jar org.jetbrains.kotlin/kotlin-compiler-embeddable/2.1.21):$stdlib:$annotations:$coroutines"
-compiler+=":$(jar org.jetbrains.kotlin/kotlin-script-runtime/2.1.21):$(jar org.jetbrains.kotlin/kotlin-reflect/1.6.10):$(jar org.jetbrains.intellij.deps/trove4j/1.0.20200330)"
-cp="$stdlib:$annotations:$coroutines:$(jar org.jetbrains.kotlin/kotlin-test/2.1.21):$(jar org.jetbrains.kotlin/kotlin-test-junit/2.1.21):$(jar junit/junit/4.13.2):$(jar org.hamcrest/hamcrest-core/1.3)"
+compiler="$(jar org.jetbrains.kotlin/kotlin-build-tools-api/2.4.21):$(jar org.jetbrains.kotlin/kotlin-compiler-embeddable/2.4.21):$stdlib:$annotations:$coroutines"
+compiler+=":$(jar org.jetbrains.kotlin/kotlin-script-runtime/2.4.21):$(jar org.jetbrains.kotlin/kotlin-reflect/1.6.10):$(jar org.jetbrains.intellij.deps/trove4j/1.0.20200330)"
+cp="$stdlib:$annotations:$coroutines:$(jar org.jetbrains.kotlin/kotlin-test/2.4.21):$(jar org.jetbrains.kotlin/kotlin-test-junit/2.4.21):$(jar junit/junit/4.13.2):$(jar org.hamcrest/hamcrest-core/1.3)"
 cp+=":$(jar org.jetbrains.kotlinx/kotlinx-coroutines-test-jvm/1.10.2):$(jar org.jetbrains.kotlinx/kotlinx-serialization-json-jvm/1.8.1):$(jar org.jetbrains.kotlinx/kotlinx-serialization-core-jvm/1.8.1)"
 for module in core compose core-render; do
-    source="$(find "$CACHE/com.tencent.kuikly-open/$module-android/2.28.0-2.1.21" -name '*.aar' -print -quit 2>/dev/null)"
+    source="$(find "$CACHE/com.tencent.kuikly-open/$module-android/$kuikly_version" -name '*.aar' -print -quit 2>/dev/null)"
     test -n "$source" || { echo "Missing cached Kuikly $module AAR" >&2; exit 1; }
     unzip -p "$source" classes.jar > "$OUT/kuikly-$module.jar"
     cp+=":$OUT/kuikly-$module.jar"
@@ -63,7 +64,7 @@ else
 fi
 shasum -a 256 "${sources[@]}" > "$OUT/${1:-test}-sources.sha256"
 java -Xmx1024m -cp "$compiler" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-    -Xplugin="$(jar org.jetbrains.kotlin/kotlin-compose-compiler-plugin-embeddable/2.1.21)" \
+    -Xplugin="$(jar org.jetbrains.kotlin/kotlin-compose-compiler-plugin-embeddable/2.4.21)" \
     -Xfriend-paths="$ui" -no-stdlib -no-reflect -jvm-target 1.8 \
     -classpath "$cp" -d "$output" "${sources[@]}"
 if [[ "${1:-test}" == compile ]]; then

@@ -2,6 +2,7 @@
 # Compile real owned Compose surfaces against cached real APIs, without Gradle/app/FFI builds.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+kuikly_version=$(bash "$ROOT/../gearui-kit/scripts/kuikly-android-version.sh")
 CACHE="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 OUT="$ROOT/build/pag-effect-focused"
 SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -20,9 +21,9 @@ coroutines="$(jar org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.10.2)"
 compiler="$(jar org.jetbrains.kotlin/kotlin-compiler-embeddable/2.1.21):$stdlib:$annotations:$coroutines"
 compiler+=":$(jar org.jetbrains.kotlin/kotlin-script-runtime/2.1.21):$(jar org.jetbrains.kotlin/kotlin-reflect/1.6.10):$(jar org.jetbrains.intellij.deps/trove4j/1.0.20200330)"
 runtime="$(aar androidx.compose.runtime/runtime-android/1.7.6 compose-runtime)"
-compose="$(aar com.tencent.kuikly-open/compose-android/2.28.0-2.1.21 kuikly-compose)"
-core="$(aar com.tencent.kuikly-open/core-android/2.28.0-2.1.21 kuikly-core)"
-renderer="$(aar com.tencent.kuikly-open/core-render-android/2.28.0-2.1.21 kuikly-renderer)"
+compose="$(aar com.tencent.kuikly-open/compose-android/$kuikly_version kuikly-compose)"
+core="$(aar com.tencent.kuikly-open/core-android/$kuikly_version kuikly-core)"
+renderer="$(aar com.tencent.kuikly-open/core-render-android/$kuikly_version kuikly-renderer)"
 ui="$ROOT/build/intermediates/compile_library_classes_jar/debug/bundleLibCompileToJarDebug/classes.jar"
 gear="$ROOT/../gearui-kit/gearui-kit/build/intermediates/compile_library_classes_jar/debug/bundleLibCompileToJarDebug/classes.jar"
 sdk="$ROOT/../privchat-sdk-kotlin/sdk/build/intermediates/compile_library_classes_jar/debug/bundleLibCompileToJarDebug/classes.jar"

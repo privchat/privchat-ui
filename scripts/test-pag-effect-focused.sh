@@ -2,6 +2,7 @@
 # Real shared gate/protocol tests on the JVM; no Gradle, app, FFI, device or simulator.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+kuikly_version=$(bash "$ROOT/../gearui-kit/scripts/kuikly-android-version.sh")
 APP="$ROOT/../privchat-app/privchat/src/commonMain/kotlin/com/netonstream/privchat/app/pag"
 CACHE="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 OUT="$ROOT/build/pag-effect-focused"
@@ -20,7 +21,7 @@ compiler+=":$(jar org.jetbrains.kotlin/kotlin-script-runtime/2.1.21):$(jar org.j
 cp="$stdlib:$annotations:$coroutines:$json:$serialization:$testlib:$testjunit:$junit:$hamcrest"
 mkdir -p "$OUT/classes"
 for module in core compose; do
-  source="$(find "$CACHE/com.tencent.kuikly-open/$module-android/2.28.0-2.1.21" -name '*.aar' -print -quit)"
+  source="$(find "$CACHE/com.tencent.kuikly-open/$module-android/$kuikly_version" -name '*.aar' -print -quit)"
   test -n "$source"
   unzip -p "$source" classes.jar > "$OUT/focused-$module.jar"
   cp+=":$OUT/focused-$module.jar"
