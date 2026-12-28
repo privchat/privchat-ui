@@ -863,6 +863,22 @@ private fun VoiceContent(
 
 private enum class WaveFacing { LEFT, RIGHT }
 
+// Static voice rows must not keep the frame clock running.
+@Composable
+private fun playingVoiceArcs(): Int {
+    val transition = rememberInfiniteTransition(label = "voice-speaker")
+    val step by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "voice-speaker-step",
+    )
+    return step.toInt().coerceIn(0, 2) + 1
+}
+
 /**
  * 微信那个喇叭：一个小喇叭体 + 三道同心弧。
  *
@@ -878,19 +894,9 @@ private fun VoiceSpeakerIcon(
     tint: Color,
     facing: WaveFacing,
 ) {
-    val transition = rememberInfiniteTransition(label = "voice-speaker")
-    val step by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "voice-speaker-step",
-    )
     val litArcs = when {
         preparing -> 1
-        isPlaying -> step.toInt().coerceIn(0, 2) + 1
+        isPlaying -> playingVoiceArcs()
         // 停止态三道全亮：静止的喇叭也要看得出是"声音"，缺格子像是画坏了。
         else -> 3
     }
