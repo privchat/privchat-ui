@@ -10,7 +10,7 @@ import com.tencent.kuikly.compose.ui.text.SpanStyle
 import com.gearui.foundation.typography.TextStyle
 import com.tencent.kuikly.compose.ui.text.buildAnnotatedString
 import com.tencent.kuikly.compose.ui.text.withStyle
-import com.tencent.kuikly.compose.material3.Text as KuiklyText
+import com.gearui.foundation.primitives.StyledText
 
 /**
  * 把 [match] 命中的区间标成主色。
@@ -56,12 +56,10 @@ fun HighlightedText(
         if (cursor < text.length) append(text.substring(cursor))
     }
 
-    KuiklyText(
+    StyledText(
         text = annotated,
         color = color,
-        fontSize = style.fontSize,
-        fontWeight = style.fontWeight,
-        lineHeight = style.lineHeight,
+        style = style,
         modifier = modifier,
     )
 }

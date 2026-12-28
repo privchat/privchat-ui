@@ -13,8 +13,8 @@ import com.netonstream.privchat.ui.PrivChat
 import com.netonstream.privchat.ui.state.GroupStore
 import com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter
 // removed: mutableStateMapOf / PrivChat imports — private member cache collapsed into GroupStore (P6-1)
-import com.tencent.kuikly.compose.foundation.Image
-import com.tencent.kuikly.compose.ui.layout.ContentScale
+import com.gearui.components.image.GearImage
+import com.gearui.components.image.ImageFit
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.foundation.primitives.Text
 import com.netonstream.privchat.sdk.dto.GroupMemberEntry
@@ -121,10 +121,10 @@ fun GroupCollageAvatar(
     }
     val cu = collageUrl
     if (cu != null) {
-        Image(
+        GearImage(
             painter = rememberAsyncImagePainter(model = cu),
             contentDescription = "",
-            contentScale = ContentScale.Crop,
+            fit = ImageFit.COVER,
             modifier = modifier
                 .size(size)
                 .clip(RoundedCornerShape(radius)),

@@ -3,11 +3,11 @@ package com.netonstream.privchat.ui.emoji
 import androidx.compose.runtime.*
 import com.gearui.foundation.keyboard.keyboardDismissExempt
 import com.gearui.theme.Theme
-import com.gearui.foundation.typography.resolveFontFamily
+import com.gearui.foundation.primitives.Text
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.border
 import com.tencent.kuikly.compose.foundation.layout.*
-import com.tencent.kuikly.compose.foundation.text.BasicTextField
+import com.gearui.foundation.primitives.BasicTextField
 import com.tencent.kuikly.compose.foundation.text.input.InputTransformation
 import com.tencent.kuikly.compose.foundation.text.input.TextPostProcessorOutputTransformation
 import com.tencent.kuikly.compose.ui.Alignment
@@ -16,9 +16,7 @@ import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.focus.FocusRequester
 import com.tencent.kuikly.compose.ui.focus.focusRequester
 import com.tencent.kuikly.compose.ui.focus.onFocusChanged
-import com.tencent.kuikly.compose.ui.graphics.SolidColor
 import com.tencent.kuikly.compose.ui.layout.onGloballyPositioned
-import com.tencent.kuikly.compose.ui.text.TextStyle
 import com.tencent.kuikly.compose.ui.semantics.testTag
 import com.tencent.kuikly.compose.ui.unit.Dp
 import com.tencent.kuikly.compose.ui.unit.TextUnit
@@ -65,10 +63,9 @@ fun AppleEmojiInput(
         .padding(horizontal = 10.dp, vertical = verticalPadding), contentAlignment = Alignment.CenterStart) {
         // Kuikly can keep routing hardware keys to a focused native field after enabled changes.
         // Replace only that node. The controller above retains the draft and selection.
-        val style = TextStyle(color = colors.foreground, fontSize = 16.sp, lineHeight = lineHeight,
-            fontFamily = Theme.typography.bodyMedium.resolveFontFamily())
+        val style = Theme.typography.bodyMedium.copy(fontSize = 16.sp, lineHeight = lineHeight)
         if (covered) {
-            com.tencent.kuikly.compose.foundation.text.BasicText(
+            Text(
                 text = value, modifier = Modifier.fillMaxWidth(), style = style, maxLines = maxLines,
             )
         } else {
@@ -82,8 +79,7 @@ fun AppleEmojiInput(
                 maxLines = maxLines,
                 inputTransformation = input,
                 outputTransformation = if (AppleEmojiUiBridge.supportsInput) transform else null,
-                textStyle = style,
-                cursorBrush = SolidColor(colors.primary),
+                style = style,
             )
         }
     }

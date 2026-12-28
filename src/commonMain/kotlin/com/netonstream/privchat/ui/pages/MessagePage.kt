@@ -93,6 +93,7 @@ import com.gearui.foundation.primitives.Icon
 import com.gearui.components.input.Input
 import com.gearui.components.input.InputSize
 import com.gearui.components.button.Button
+import com.gearui.components.button.ButtonShape
 import com.gearui.components.button.ButtonTheme
 import com.gearui.components.button.ButtonSize
 import com.gearui.components.empty.EmptyState
@@ -145,7 +146,7 @@ import com.tencent.kuikly.compose.ui.text.SpanStyle
 import com.tencent.kuikly.compose.ui.text.TextLinkStyles
 import com.tencent.kuikly.compose.ui.text.buildAnnotatedString
 import com.tencent.kuikly.compose.ui.text.withLink
-import com.tencent.kuikly.compose.material3.Text as KuiklyText
+import com.gearui.foundation.primitives.StyledText
 import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
 import com.tencent.kuikly.compose.ui.input.pointer.changedToUp
 import com.tencent.kuikly.compose.ui.platform.LocalDensity
@@ -2724,12 +2725,10 @@ private fun SystemTemplateText(
         }
     }
 
-    KuiklyText(
+    StyledText(
         text = annotated,
         color = textColor,
-        fontSize = Theme.typography.label.fontSize,
-        fontWeight = Theme.typography.label.fontWeight,
-        lineHeight = Theme.typography.label.lineHeight,
+        style = Theme.typography.label,
     )
 }
 
@@ -3820,20 +3819,14 @@ private fun CircleIconButton(
     // 与 inputButtonSize 同值：这几个按钮都住在输入栏那一行里。
     size: Dp = 36.dp,
 ) {
-    val colors = Theme.colors
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(size / 2))
-            .background(colors.muted)
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon,
-            size = 18.dp,
-            tint = colors.foreground,
-        )
-    }
+    Button(
+        onClick = onClick,
+        modifier = modifier.size(size),
+        theme = ButtonTheme.DEFAULT,
+        shape = ButtonShape.CIRCLE,
+        size = ButtonSize.SMALL,
+        iconWidget = { Icon(icon, size = 18.dp, tint = Theme.colors.foreground) },
+    )
 }
 
 internal fun dispatchChatAttachmentAction(dismiss: () -> Unit, action: () -> Unit) {

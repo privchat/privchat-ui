@@ -8,7 +8,7 @@ import com.netonstream.privchat.ui.i18n.PrivChatI18n
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.foundation.layout.*
-import com.tencent.kuikly.compose.foundation.lazy.LazyRow
+import com.gearui.foundation.primitives.GearLazyRow
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.semantics.contentDescription
@@ -31,7 +31,7 @@ fun AppleEmojiPicker(
     val language = PrivChatI18n.languageTag
     Column(modifier.testTag(AppleEmojiTestTags.Picker)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+            GearLazyRow(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp), clearFocusOnDrag = false) {
                 items(catalog.groups.size, key = { catalog.groups[it].id }) { index ->
                     val group = catalog.groups[index]
                     val category = appleEmojiCategoryUi(group.id, language)
@@ -55,7 +55,7 @@ fun AppleEmojiPicker(
             val entries = remember(catalog, selectedId) { catalog.entriesIn(selectedId.orEmpty()) }
             val rows = remember(entries, columns) { entries.chunked(columns) }
             key(catalog, selectedId, columns) {
-                GearLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(3.dp), avoidKeyboard = false) {
+                GearLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(3.dp), avoidKeyboard = false, clearFocusOnDrag = false) {
                     items(rows.size, key = { rows[it].first().unicode }) { index ->
                         Row(Modifier.fillMaxWidth()) {
                             for (entry in rows[index]) {

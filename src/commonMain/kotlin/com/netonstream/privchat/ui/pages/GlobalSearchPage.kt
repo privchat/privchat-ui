@@ -15,7 +15,6 @@ import com.gearui.components.navbar.NavBar
 import com.gearui.components.searchbar.SearchBar
 import com.gearui.foundation.primitives.GearLazyColumn
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.typography.resolveFontFamily
 import com.gearui.theme.Theme
 import com.netonstream.privchat.sdk.dto.ChannelListEntry
 import com.netonstream.privchat.sdk.dto.SearchHistoryHit
@@ -33,10 +32,9 @@ import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.foundation.layout.*
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
-import com.tencent.kuikly.compose.foundation.text.BasicText
+import com.gearui.foundation.primitives.StyledText
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.text.SpanStyle
-import com.tencent.kuikly.compose.ui.text.TextStyle
 import com.tencent.kuikly.compose.ui.text.buildAnnotatedString
 import com.tencent.kuikly.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -527,11 +525,11 @@ private fun SnippetText(hit: SearchHistoryHit, color: Color = Theme.colors.foreg
         }
     }
     val body = Theme.typography.bodyMedium
-    BasicText(
+    StyledText(
         text = annotated,
         modifier = Modifier.fillMaxWidth().appleEmoji(),
-        style = TextStyle(color = color, fontSize = body.fontSize, lineHeight = body.lineHeight,
-            fontWeight = body.fontWeight, fontFamily = body.resolveFontFamily(), letterSpacing = body.letterSpacing),
+        style = body,
+        color = color,
         maxLines = 1,
     )
 }

@@ -18,7 +18,8 @@ import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
 import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
-import com.tencent.kuikly.compose.ui.layout.ContentScale
+import com.gearui.components.image.GearImage
+import com.gearui.components.image.ImageFit
 import com.tencent.kuikly.compose.ui.platform.LocalDensity
 import com.tencent.kuikly.compose.ui.unit.dp
 
@@ -98,7 +99,7 @@ fun AvatarCropPage(
             val frameDp = with(density) { frameSide.toDp() }
             LaunchedEffect(frameSide) { framePx = frameSide }
 
-            // 图片按"刚好铺满取景框"为基准（fillMaxSize + ContentScale.Crop = cover），
+            // 图片按"刚好铺满取景框"为基准（fillMaxSize + ImageFit.COVER = cover），
             // 再叠加用户的缩放/位移。
             //
             // 🔴 不要自己算显示尺寸再套 `size()`/`requiredSize()`，也不要再乘一个 cover 系数。
@@ -119,7 +120,7 @@ fun AvatarCropPage(
                     .clip(com.tencent.kuikly.compose.ui.graphics.RectangleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                com.tencent.kuikly.compose.foundation.Image(
+                GearImage(
                     painter = com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter(
                         model = if (imagePath.startsWith("/")) "file://$imagePath" else imagePath,
                     ),
@@ -136,7 +137,7 @@ fun AvatarCropPage(
                             translationY = offsetY,
                         ),
                     // Crop = cover：短边铺满取景框、长边溢出被上面的 clip 裁掉，正是所见即所得。
-                    contentScale = ContentScale.Crop,
+                    fit = ImageFit.COVER,
                 )
             }
 

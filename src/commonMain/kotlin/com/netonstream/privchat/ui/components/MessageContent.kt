@@ -49,7 +49,6 @@ import com.tencent.kuikly.compose.animation.core.infiniteRepeatable
 import com.tencent.kuikly.compose.animation.core.rememberInfiniteTransition
 import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter
-import com.tencent.kuikly.compose.foundation.Image
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.foundation.gestures.detectTapGestures
@@ -61,7 +60,6 @@ import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
-import com.tencent.kuikly.compose.ui.layout.ContentScale
 import com.tencent.kuikly.compose.ui.text.LinkAnnotation
 import com.tencent.kuikly.compose.ui.text.LinkInteractionListener
 import com.tencent.kuikly.compose.ui.text.SpanStyle
@@ -70,7 +68,7 @@ import com.tencent.kuikly.compose.ui.text.buildAnnotatedString
 import com.tencent.kuikly.compose.ui.text.withLink
 import com.tencent.kuikly.compose.ui.text.style.TextDecoration
 import com.tencent.kuikly.compose.ui.unit.dp
-import com.tencent.kuikly.compose.material3.Text as KuiklyText
+import com.gearui.foundation.primitives.StyledText
 import com.netonstream.privchat.ui.media.awaitLocalMediaPath
 import com.tencent.kuikly.compose.foundation.Canvas
 import com.tencent.kuikly.compose.ui.geometry.CornerRadius
@@ -305,13 +303,11 @@ private fun TextContent(
         }
     }
 
-    KuiklyText(
+    StyledText(
         text = annotated,
         modifier = Modifier.appleEmoji(),
         color = textColor,
-        fontSize = bodyStyle.fontSize,
-        fontWeight = bodyStyle.fontWeight,
-        lineHeight = bodyStyle.lineHeight,
+        style = bodyStyle,
     )
 }
 
@@ -650,11 +646,11 @@ private fun ImageContent(
             .clip(RoundedCornerShape(8.dp))
     ) {
         if (!thumbModel.isNullOrBlank()) {
-            Image(
+            GearImage(
                 painter = rememberAsyncImagePainter(model = thumbModel),
                 contentDescription = PrivChatI18n.current.a11yImage,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
+                fit = ImageFit.COVER,
             )
         } else {
             // 没有本地资源:类型化占位,文案走 i18n(不硬编码中文)。
@@ -729,11 +725,11 @@ private fun VideoContent(
         contentAlignment = Alignment.Center,
     ) {
         if (!videoThumb.isNullOrBlank()) {
-            Image(
+            GearImage(
                 painter = rememberAsyncImagePainter(model = videoThumb),
                 contentDescription = PrivChatI18n.current.a11yVideo,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
+                fit = ImageFit.COVER,
             )
         }
         // 缩略图缺失时不再垫占位组件：外层 Box 已有底色，播放按钮 + 时长角标足以
@@ -1164,12 +1160,12 @@ private fun LocationContent(
             Text(text = "📍", style = Theme.typography.titleLarge)
             if (displayedImage != null) {
                 // Historical thumbnails retain their path; new snapshots are local data URIs only.
-                Image(
+                GearImage(
                     painter = rememberAsyncImagePainter(model = displayedImage),
                     contentDescription = title,
                     modifier = Modifier.fillMaxWidth().height(110.dp),
                     // Preserve edge attribution for native snapshots and historical map images.
-                    contentScale = ContentScale.Fit,
+                    fit = ImageFit.CONTAIN,
                 )
             }
             if (previewState?.canRetry == true) {
@@ -1216,14 +1212,14 @@ private fun LinkContent(
     }
     Column(modifier = clickMod.width(240.dp)) {
         if (thumb != null) {
-            Image(
+            GearImage(
                 painter = rememberAsyncImagePainter(model = thumb),
                 contentDescription = title,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(120.dp)
                     .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop,
+                fit = ImageFit.COVER,
             )
             VerticalSpacer(6.dp)
         }

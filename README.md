@@ -155,8 +155,7 @@ restyle them.
 - **Components**: `NavBar`, `Tabs`, `Input`, `AutoResizeTextarea`, `Button`,
   `Checkbox`, `Switch`, `Cell`, `SearchBar`, `SwipeCell`, `Swiper`,
   `ActionSheet`, `Dialog` / `ConfirmDialog`, `ContextMenu`, `Toast`,
-  `Loading`, `EmptyState`, `GearImage`, `Icons` — 176 imports from
-  `com.gearui.components` across the codebase. Chat-specific pieces (message
+  `Loading`, `EmptyState`, `GearImage`, `Icons`, and `Tag`. Chat-specific pieces (message
   bubbles, the actions menu, the avatar with presence dot, media thumbnails,
   voice bars) are composed from those rather than written from scratch.
 - **Tokens over literals**: colours come from `Theme.colors`, type from
@@ -178,6 +177,17 @@ On the `com.tencent.kuikly.compose.*` imports for `Modifier`, layout containers
 and animation: those are not a second dependency. GearUI Kit exposes
 `com.tencent.kuikly-open:compose` as `api`, so they are part of what "depending
 on GearUI Kit" means; privchat-ui declares nothing of KuiklyUI itself.
+
+Use GearUI Kit controls for application screens. Choose `StyledText` for highlights,
+the `TextFieldState` overload of `BasicTextField` for IME editing, `GearImage` for
+images, and `GearLazyColumn` or `GearLazyRow` for ordinary lists. Set
+`clearFocusOnDrag = false` on emoji and sticker panels to keep the editor focused.
+Use `Timeline` for message streams.
+
+`./gradlew checkGearUiControls` runs as part of `check` and checks Main sources for
+direct references to Kuikly Material, Image, BasicText, BasicTextField, LazyRow and
+LazyColumn. Layout, drawing, image loading and text transformations may still
+use lower-level APIs.
 
 ## Wiring it into an app
 

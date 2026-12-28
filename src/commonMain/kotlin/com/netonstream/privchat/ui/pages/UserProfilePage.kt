@@ -24,11 +24,13 @@ import com.gearui.components.toast.Toast
 
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.tencent.kuikly.compose.foundation.lazy.LazyColumn
+import com.gearui.foundation.primitives.GearLazyColumn
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.layout.*
-import com.tencent.kuikly.compose.foundation.shape.RoundedCornerShape
+import com.gearui.components.tag.Tag
+import com.gearui.components.tag.TagSize
+import com.gearui.components.tag.TagTheme
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.unit.dp
@@ -93,7 +95,7 @@ fun UserProfilePage(
 
         // 可滚动内容
         // Keep profile actions out of the shared drag gesture wrapper.
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        GearLazyColumn(modifier = Modifier.fillMaxSize()) {
             // 用户头像和信息区域 - 微信风格：左侧头像，右侧信息
             item {
                 Row(
@@ -375,7 +377,7 @@ fun FriendProfilePage(
         )
 
         // 可滚动内容
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        GearLazyColumn(modifier = Modifier.fillMaxSize()) {
             // 好友头像和信息区域 - 微信风格：左侧头像，右侧信息
             item {
                 Row(
@@ -500,20 +502,10 @@ fun FriendProfilePage(
 @Composable
 private fun UserTypeBadge(userType: Short, modifier: Modifier = Modifier) {
     val strings = PrivChatI18n.strings
-    val (label, fg, bg) = when (userType.toInt()) {
-        1 -> Triple(strings.userBadgeSystem, Theme.colors.warning, Theme.colors.warning.copy(alpha = 0.12f))
-        2 -> Triple(strings.userBadgeBot, Theme.colors.primary, Theme.colors.muted)
+    val (label, theme) = when (userType.toInt()) {
+        1 -> strings.userBadgeSystem to TagTheme.WARNING
+        2 -> strings.userBadgeBot to TagTheme.PRIMARY
         else -> return
     }
-    Box(
-        modifier = modifier
-            .background(bg, RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        Text(
-            text = label,
-            style = Theme.typography.label,
-            color = fg,
-        )
-    }
+    Tag(text = label, modifier = modifier, theme = theme, size = TagSize.SMALL)
 }

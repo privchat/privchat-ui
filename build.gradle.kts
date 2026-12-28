@@ -139,3 +139,22 @@ val checkNoHardcodedChinese by tasks.registering {
 }
 
 tasks.named("check") { dependsOn(checkNoHardcodedChinese) }
+
+// Layout, drawing and text transformation APIs remain available to custom content.
+val checkGearUiControls by tasks.registering {
+    group = "verification"
+    val sources = fileTree("src") { include("*Main/kotlin/**/*.kt") }
+    inputs.files(sources)
+    doLast {
+        val widget = Regex(
+            """\bcom\.tencent\.kuikly\.compose\.(?:material3?\.|foundation\.(?:Image\b|\*|lazy\.(?:LazyColumn\b|LazyRow\b|\*)|text\.(?:BasicText(?:Field)?\b|\*)))"""
+        )
+        val violations = sources.files.flatMap { file ->
+            file.readLines().mapIndexedNotNull { index, line ->
+                if (widget.containsMatchIn(line.substringBefore("//"))) "${file.name}:${index + 1}" else null
+            }
+        }
+        check(violations.isEmpty()) { "Use GearUI Kit controls at ${violations.joinToString()}" }
+    }
+}
+tasks.named("check") { dependsOn(checkGearUiControls) }
