@@ -41,6 +41,8 @@ fun AppleEmojiInput(
     controller: AppleEmojiEditorController? = null,
     enabled: Boolean = true,
 ) {
+    val covered = com.gearui.overlay.isEditorBlockedByModal()
+    val canEdit = enabled && !covered
     val editor = controller ?: rememberAppleEmojiEditorController(value, onValueChange)
     val state = editor.state
     var laidOut by remember { mutableStateOf(false) }
@@ -48,11 +50,12 @@ fun AppleEmojiInput(
     val colors = Theme.colors
     val shape = Theme.shapes.lg
     val transform = remember { TextPostProcessorOutputTransformation(APPLE_EMOJI_PROCESSOR) }
+    val editingAllowed = rememberUpdatedState(canEdit)
     val input = remember(editor) { InputTransformation {
-        editor.publishNative(toString())
+        if (editingAllowed.value) editor.publishNative(toString()) else revertAllChanges()
     } }
-    LaunchedEffect(autoFocus, requester, laidOut, enabled) {
-        if (autoFocus && laidOut && enabled) {
+    LaunchedEffect(autoFocus, requester, laidOut, canEdit) {
+        if (autoFocus && laidOut && canEdit) {
             withFrameNanos { }
             requester.requestFocus()
         }
@@ -60,19 +63,28 @@ fun AppleEmojiInput(
     Box(modifier.heightIn(min = minHeight).clip(shape).background(colors.background)
         .border(1.dp, colors.border, shape).keyboardDismissExempt()
         .padding(horizontal = 10.dp, vertical = verticalPadding), contentAlignment = Alignment.CenterStart) {
-        BasicTextField(
-            state = state,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth().testTag(AppleEmojiTestTags.Input).focusRequester(requester)
-                .onGloballyPositioned { laidOut = it.isAttached && it.size.width > 0 && it.size.height > 0 }
-                .onFocusChanged { onFocusChanged?.invoke(it.isFocused) },
-            singleLine = false,
-            maxLines = maxLines,
-            inputTransformation = input,
-            outputTransformation = if (AppleEmojiUiBridge.supportsInput) transform else null,
-            textStyle = TextStyle(color = colors.foreground, fontSize = 16.sp, lineHeight = lineHeight,
-                fontFamily = Theme.typography.bodyMedium.resolveFontFamily()),
-            cursorBrush = SolidColor(colors.primary),
-        )
+        // Kuikly can keep routing hardware keys to a focused native field after enabled changes.
+        // Replace only that node. The controller above retains the draft and selection.
+        val style = TextStyle(color = colors.foreground, fontSize = 16.sp, lineHeight = lineHeight,
+            fontFamily = Theme.typography.bodyMedium.resolveFontFamily())
+        if (covered) {
+            com.tencent.kuikly.compose.foundation.text.BasicText(
+                text = value, modifier = Modifier.fillMaxWidth(), style = style, maxLines = maxLines,
+            )
+        } else {
+            BasicTextField(
+                state = state,
+                enabled = canEdit,
+                modifier = Modifier.fillMaxWidth().testTag(AppleEmojiTestTags.Input).focusRequester(requester)
+                    .onGloballyPositioned { laidOut = it.isAttached && it.size.width > 0 && it.size.height > 0 }
+                    .onFocusChanged { onFocusChanged?.invoke(it.isFocused) },
+                singleLine = false,
+                maxLines = maxLines,
+                inputTransformation = input,
+                outputTransformation = if (AppleEmojiUiBridge.supportsInput) transform else null,
+                textStyle = style,
+                cursorBrush = SolidColor(colors.primary),
+            )
+        }
     }
 }

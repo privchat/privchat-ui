@@ -17,6 +17,7 @@ import com.netonstream.privchat.ui.components.MessageSendStatus
 import com.gearui.foundation.interaction.PressableFeedback
 import com.gearui.components.link.LinkSize
 import com.gearui.components.link.LinkButton
+import com.tencent.kuikly.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.*
 import com.netonstream.privchat.sdk.ConnectionState
@@ -62,7 +63,11 @@ import com.netonstream.privchat.ui.i18n.historySummary
 import com.gearui.foundation.keyboard.keyboardDismissExempt
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.components.timeline.Timeline
+import com.gearui.components.timeline.TimelineDirection
+import com.gearui.components.timeline.TimelinePaging
+import com.gearui.components.timeline.TimelineFollow
+import com.gearui.components.timeline.TimelinePage
 import com.gearui.foundation.primitives.ScrollView
 import com.gearui.foundation.typography.IconSizes
 import com.gearui.foundation.avatar.AvatarSizeTokens
@@ -516,7 +521,11 @@ fun MessagePage(
     var peerUserType by remember(channel.channelId) { mutableStateOf<Short?>(null) }
     // 从预览页返回时页面会重新组合，这里不能一律从「未定位」开始——否则又会滚到底部，
     // 把用户翻了几十页的位置冲掉。有记忆就直接认为已定位，由下面的恢复效果落位。
-    val restoredPosition = remember(channel.channelId) { ChatScrollMemory.restore(channel.channelId) }
+    val scrollMemory = LocalChatScrollMemory.current
+    val scrollDensity = LocalDensity.current.density
+    val restoredPosition = remember(channel.channelId) {
+        if (initialFocusMessageId == null) scrollMemory.restore(channel.channelId) else null
+    }
     var scrollRestored by remember(channel.channelId) { mutableStateOf(false) }
     var initialPositioned by remember(channel.channelId) { mutableStateOf(restoredPosition != null) }
     // spec §5：跳转模式下抑制"初始滚到底部"，直到 focus 定位完成或降级——否则
@@ -524,7 +533,11 @@ fun MessagePage(
     var jumpPending by remember(channel.channelId) { mutableStateOf(initialFocusMessageId != null) }
     var hasInitialLoadCompleted by remember(channel.channelId) { mutableStateOf(false) }
     // 输入文本
-    var inputText by remember { mutableStateOf(PrivChat.getDraft(channel.channelId) ?: "") }
+    val editorMemory = LocalChatEditorMemory.current
+    val recovered = remember(channel.channelId) { editorMemory?.consume(channel.channelId) }
+    var inputText by remember(channel.channelId) {
+        mutableStateOf(recovered?.text ?: PrivChat.getDraft(channel.channelId).orEmpty())
+    }
     // UX-10：@ 提及选择器（仅群聊）。存的是触发符 @ 在输入文本中的下标，null 表示面板关闭；
     // 选中成员后要把这个 @ 原地换成 `@name `，所以记下标而不是记一个 Boolean。
     // mentionSpans 记录每段 `@name ` 的区间（含尾随空格），用于原子删除与回填 userId。
@@ -537,29 +550,98 @@ fun MessagePage(
     val mentionSpans = remember(channel.channelId) { mutableStateListOf<MentionSpan>() }
     // REPLY_SPEC：长按【回复】后进入回复态；onSend 发送时把 serverMessageId 透传给 SDK。
     var pendingReply by remember(channel.channelId) { mutableStateOf<MessageEntry?>(null) }
-    // REPLY_SPEC §4.3：点击引用摘要后滚动到原消息并短暂高亮；800ms 后自动清除。
-    var highlightMessageId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
-    LaunchedEffect(highlightMessageId) {
-        if (highlightMessageId != null) {
-            delay(800)
-            highlightMessageId = null
-        }
-    }
-    // spec §5：跳转锚（本地行 id）。窗口装载后由下方 effect 消费：滚动 + 高亮。
+    val feedback = remember(channel.channelId) { TimelineFeedback() }
+    val paging = remember(channel.channelId) { TimelinePaging<ULong>() }
+    val follow = remember(channel.channelId) { TimelineFollow() }
+    val active by rememberUpdatedState(LocalChatWindowActive.current)
+    val historyFeedback = remember(channel.channelId) { TimelineFeedback() }
+    val currentRows by rememberUpdatedState(sortedMessages)
+    var nextCursor by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+    var requested by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
     var pendingFocusLocalId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
-    // spec §5：跳转窗口就绪后定位 anchor（复用 reply 的滚动+高亮原语），一次性消费。
-    LaunchedEffect(messages, pendingFocusLocalId) {
-        val focusId = pendingFocusLocalId ?: return@LaunchedEffect
-        val idx = messages.indexOfFirst { it.id == focusId }
-        if (idx >= 0) {
-            // Hydrating the anchor prepends rows; wait until the lazy layout owns that window.
-            snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it >= messages.size }
-            listState.scrollToItem(idx)
-            highlightMessageId = focusId
-            pendingFocusLocalId = null
-            // 已定位到 anchor：声明初始定位完成 + 解除滚底抑制，后续新消息走常规近底逻辑。
-            initialPositioned = true
+    var maskReady by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+    var highlightMessageId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+    var lastSeenLastId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
+
+    fun installWindow(window: ChatTimelineWindow) {
+        feedback.reset()
+        historyFeedback.reset()
+        paging.reset()
+        nextCursor = window.next
+        PrivChat.updateMessages(channel.channelId, window.rows)
+        pendingFocusLocalId = window.anchor.id
+    }
+
+    fun requestJump(id: ULong) {
+        if (!hasInitialLoadCompleted) return
+        maskReady = null
+        highlightMessageId = null
+        pendingFocusLocalId = null
+        jumpPending = true
+        requested = id
+    }
+
+    LaunchedEffect(channel.channelId, requested) {
+        val id = requested ?: return@LaunchedEffect
+        val cached = currentRows.firstOrNull { it.serverMessageId == id }
+        if (cached?.isRevoked == true) {
             jumpPending = false
+            Toast.error(strings.globalSearchAnchorMissing)
+        } else if (cached != null) {
+            pendingFocusLocalId = cached.id
+        } else {
+            val window = loadChatTimelineWindow(channel.channelId, channel.channelType, id)
+            if (window != null) installWindow(window) else {
+                jumpPending = false
+                Toast.error(strings.globalSearchAnchorMissing)
+            }
+        }
+        requested = null
+    }
+
+    LaunchedEffect(channel.channelId, pendingFocusLocalId) {
+        val id = pendingFocusLocalId ?: return@LaunchedEffect
+        // Give layout and scroll acknowledgement separate time budgets.
+        snapshotFlow { active }.first { it }
+        val index = kotlinx.coroutines.withTimeoutOrNull(3000) {
+            snapshotFlow {
+                val rows = currentRows
+                if (listState.layoutInfo.totalItemsCount < rows.size) -1 else rows.indexOfFirst { it.id == id }
+            }.first { it >= 0 }
+        }
+        val visible = if (index == null) false else try {
+            listState.scrollToItem(index)
+            kotlinx.coroutines.withTimeoutOrNull(3000) {
+                snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == id.toLong() } }.first { it }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            // A user drag can interrupt scrollToItem without disposing the page.
+            if (pendingFocusLocalId == id) {
+                pendingFocusLocalId = null
+                jumpPending = false
+            }
+            throw cancel
+        }
+        if (visible == true) {
+            follow.userScrolled(false, Float.MAX_VALUE)
+            highlightMessageId = id
+            initialPositioned = true
+            lastSeenLastId = currentRows.lastOrNull()?.id
+        } else Toast.error(strings.globalSearchAnchorMissing)
+        pendingFocusLocalId = null
+        jumpPending = false
+    }
+    LaunchedEffect(channel.channelId, highlightMessageId) {
+        val id = highlightMessageId ?: return@LaunchedEffect
+        // Visibility in lazy layout precedes composition of the actual bubble.
+        // Start the hold only once the overlay has entered a frame.
+        val shown = kotlinx.coroutines.withTimeoutOrNull(3000) {
+            snapshotFlow { maskReady == id }.first { it }
+        }
+        if (shown == true && maskReady == id) delay(800)
+        if (highlightMessageId == id) {
+            highlightMessageId = null
+            maskReady = null
         }
     }
     val allGroupMembers by PrivChat.groupMembers.collectAsState()
@@ -640,7 +722,6 @@ fun MessagePage(
      * 抵掉一条。
      */
     var selfSendsAwaitingRender by remember(channel.channelId) { mutableStateOf(0) }
-    var lastSeenLastId by remember(channel.channelId) { mutableStateOf<ULong?>(null) }
 
     // 60秒自动停止
     LaunchedEffect(voiceRecordingState) {
@@ -677,26 +758,9 @@ fun MessagePage(
             // spec §5：搜索命中跳转——先 around 回填服务端上下文，再从本地按显示排序
             // 读窗口渲染（本地重查是渲染真源）；anchor 不可见（撤回/删除/越权）时降级
             // 为常规最近窗口并提示。
-            val focusWindow = withContext(Dispatchers.Default) {
-                PrivChat.client.getMessagesAround(
-                    channel.channelId, channel.channelType, initialFocusMessageId, 25u, 25u,
-                ).fold(
-                    onSuccess = {
-                        PrivChat.client.getLocalMessagesAround(
-                            channel.channelId, channel.channelType, initialFocusMessageId,
-                        ).getOrNull()
-                    },
-                    onFailure = { null },
-                )
-            }
-            if (!focusWindow.isNullOrEmpty()) {
-                PrivChat.updateMessages(channel.channelId, focusWindow)
-                val anchorRow = focusWindow.firstOrNull { it.serverMessageId == initialFocusMessageId }
-                if (anchorRow != null) {
-                    pendingFocusLocalId = anchorRow.id
-                } else {
-                    jumpPending = false // 兜底：窗口里找不到锚，别卡住初始滚底
-                }
+            val window = loadChatTimelineWindow(channel.channelId, channel.channelType, initialFocusMessageId)
+            if (window != null) {
+                installWindow(window)
             } else {
                 jumpPending = false // anchor 不可见，降级常规窗口 → 恢复初始滚底
                 onError?.invoke(strings.globalSearchAnchorMissing)
@@ -821,8 +885,12 @@ fun MessagePage(
     // 频道（恢复 presence_changed / typing 的 channel-published 通道）② 重新 fetch 一次对端
     // 当前 presence。不能依赖用户重新进会话。
     val connectionState by PrivChat.connectionState.collectAsState()
+    // A failed edge remains visible while offline. Signal reconnection independently
+    // of the in-flight request so a reconnect during suspension is not lost.
+    var reconnect by remember(channel.channelId) { mutableStateOf(0L) }
     LaunchedEffect(channel.channelId, connectionState) {
         if (connectionState == ConnectionState.Connected) {
+            reconnect++
             refreshPinnedMessages()
             // 频道订阅恢复（typing + presence_changed 都走 channel publish）
             runCatching {
@@ -865,18 +933,27 @@ fun MessagePage(
         }
     }
 
+    val draftSession = remember(channel.channelId) { PrivChat.draftSession }
     // UX-9：输入变化后 400ms 防抖 flush。避免高频键入每次都穿透到 SharedPreferences / NSUserDefaults。
-    // onDispose 分支依旧会在退出会话时做一次无条件兜底 flush。
-    LaunchedEffect(channel.channelId, inputText) {
+    // onDispose 仅在没有组合文本时兜底保存。
+    // Finishing composition may leave the visible string unchanged. Re-arm the
+    // debounce on that edge and check the live flag again at disposal.
+    val nativeMarked = editorMemory?.nativeComposition?.collectAsState()?.value == true
+    val composingDraft = nativeMarked || editorMemory?.composing(channel.channelId) == true
+    LaunchedEffect(channel.channelId, inputText, composingDraft) {
+        if (composingDraft) return@LaunchedEffect
         delay(400L)
-        PrivChat.saveDraft(channel.channelId, inputText.takeIf { it.isNotBlank() })
+        if (editorMemory?.composing(channel.channelId) == true) return@LaunchedEffect
+        PrivChat.saveEditorDraft(draftSession, channel.channelId, inputText.takeIf { it.isNotBlank() })
     }
 
     // 保存草稿 + 取消订阅 typing 事件
     DisposableEffect(Unit) {
         PrivChat.enterChannel(channel.channelId)
         onDispose {
-            PrivChat.saveDraft(channel.channelId, inputText.takeIf { it.isNotBlank() })
+            if (editorMemory?.composing(channel.channelId) != true) {
+                PrivChat.saveEditorDraft(draftSession, channel.channelId, inputText.takeIf { it.isNotBlank() })
+            }
             // Another page may still show this conversation (chat → profile → chat). Then the
             // conversation is not being left: keep its typing state and the subscription.
             val stillOpen = PrivChat.leaveChannel(channel.channelId)
@@ -918,20 +995,29 @@ fun MessagePage(
         val target = restoredPosition ?: return@LaunchedEffect
         if (sortedMessages.isEmpty()) return@LaunchedEffect
         if (scrollRestored) return@LaunchedEffect
+        val index = target.resolve(sortedMessages.size) { sortedMessages[it].id.toLong() }
+        listState.scrollToItem(index, target.offsetAt(scrollDensity))
+        lastSeenLastId = sortedMessages.last().id
+        if (listState.canScrollForward) follow.userScrolled(false, Float.MAX_VALUE)
         scrollRestored = true
-        // index 可能因为期间加载了更多历史而越界，夹一下比跳到底部好。
-        listState.scrollToItem(target.index.coerceIn(0, sortedMessages.size - 1), target.offset)
     }
 
     // 持续记录当前位置：用户滚到哪儿，记到哪儿。
-    LaunchedEffect(channel.channelId) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-            .collect { (index, offset) ->
-                // 还没完成首次定位时不要记：那时的 (0,0) 是初始值，不是用户的位置。
-                if (initialPositioned) {
-                    ChatScrollMemory.remember(channel.channelId, index, offset)
-                }
+    LaunchedEffect(channel.channelId, scrollMemory, scrollDensity) {
+        snapshotFlow {
+            if (!initialPositioned || jumpPending || (restoredPosition != null && !scrollRestored)) {
+                return@snapshotFlow null
             }
+            val index = listState.firstVisibleItemIndex
+            val key = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key as? Long
+                ?: return@snapshotFlow null
+            Triple(index, listState.firstVisibleItemScrollOffset, key)
+        }.collect { position ->
+            if (position != null) {
+                val (index, offset, key) = position
+                scrollMemory.remember(channel.channelId, index, offset, key, scrollDensity)
+            }
+        }
     }
 
     // 不变量：最后一条消息已经在屏幕上时，绝不显示「x 条新消息」。
@@ -960,8 +1046,15 @@ fun MessagePage(
         }
     }
 
+    val editorCovered by rememberUpdatedState(com.gearui.overlay.isEditorBlockedByModal())
+    var dragging by remember(channel.channelId) { mutableStateOf(false) }
+    var towardEnd by remember(channel.channelId) { mutableStateOf(false) }
+    fun mayFollow() = initialPositioned && !jumpPending && nextCursor == null &&
+        (restoredPosition == null || scrollRestored) &&
+        follow.shouldFollow(active && !editorCovered, dragging || listState.isScrollInProgress)
+
     // 首次进入直接定位到底部，并在定位完成前隐藏列表，避免看到"从上滚到下"。
-    LaunchedEffect(channel.channelId, sortedMessages.lastOrNull()?.id, sortedMessages.size) {
+    LaunchedEffect(channel.channelId, sortedMessages.lastOrNull()?.id, sortedMessages.size, jumpPending) {
         if (sortedMessages.isEmpty()) return@LaunchedEffect
         // Jump-to-message owns scrolling even when this page was already positioned.
         if (jumpPending) return@LaunchedEffect
@@ -973,13 +1066,15 @@ fun MessagePage(
             lastSeenLastId = sortedMessages[lastIndex].id
             return@LaunchedEffect
         }
+        if (restoredPosition != null && !scrollRestored) return@LaunchedEffect
+        if (lastSeenLastId == sortedMessages[lastIndex].id) return@LaunchedEffect
         // 收到新消息时：若用户已在底部附近（距底部 ≤ 3 条），自动滚到底部
         // 注意：用 sortedMessages.size 而非 layoutInfo.totalItemsCount，
         // 因为 layoutInfo 在新消息刚加入时可能尚未更新（stale），导致误判。
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         val nearBottom = sortedMessages.size - 1 - lastVisible <= 3
         val newLastId = sortedMessages[lastIndex].id
-        if (nearBottom) {
+        if (nearBottom && mayFollow()) {
             listState.animateScrollToItem(lastIndex)
             newMsgBubbleCount = 0
         } else if (newLastId != lastSeenLastId && lastSeenLastId != null) {
@@ -1015,35 +1110,53 @@ fun MessagePage(
         }
     }
 
-    // 对方"正在输入"气泡更新时自动滚到底部。
-    // 用最新的 typing 心跳时间戳作为 LaunchedEffect key——只要对方每次心跳都会
-    // 刷新这个值，哪怕气泡短暂隐藏后又重新出现，也能触发新一轮滚动。
-    // （此前用 hasTypingBubble Boolean 作 key，_typingUsers 不主动清理过期条目，
-    // 气泡视觉消失时 Boolean 仍然是 true，下一次对方输入无状态跳变，滚动不触发。）
-    val typingMapForScroll by PrivChat.typingUserIds.collectAsState()
-    val latestPeerTypingMs = typingMapForScroll[channel.channelId]?.values?.maxOrNull() ?: 0L
-    LaunchedEffect(channel.channelId, latestPeerTypingMs) {
-        if (latestPeerTypingMs <= 0L || sortedMessages.isEmpty()) return@LaunchedEffect
-        // 仅当用户已在底部附近时才跟随 typing 气泡滚动，否则对方心跳会把用户的上滑手势强行拽回底部。
-        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        val totalItems = sortedMessages.size // 不含 typing 气泡本身
-        if (totalItems - 1 - lastVisible <= 3) {
-            listState.animateScrollToItem(sortedMessages.size)
+    // Kuikly native scrolling can bypass interactionSource. Observe without consuming
+    // the pointer, before dismissing the keyboard changes the viewport.
+    val intent = Modifier.pointerInput(channel.channelId) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            var last = down.position
+            try {
+                while (true) {
+                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) break
+                    val moved = change.position - last
+                    if (kotlin.math.abs(moved.y) <= 10f) continue
+                    if (!dragging && kotlin.math.abs(moved.x) >= kotlin.math.abs(moved.y)) break
+                    last = change.position
+                    dragging = true
+                    towardEnd = moved.y < 0f
+                    follow.userScrolled(false, Float.MAX_VALUE)
+                }
+            } finally {
+                dragging = false
+            }
         }
     }
-
-    // 键盘弹起时滚到底部，避免消息被遮挡
+    LaunchedEffect(channel.channelId, scrollDensity) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            if (!towardEnd || dragging || jumpPending || tail == null || tail.index < currentRows.lastIndex) null
+            else (tail.offset + tail.size - layout.viewportEndOffset).coerceAtLeast(0) / scrollDensity
+        }.collect { distance ->
+            if (distance != null) {
+                follow.userScrolled(true, distance)
+                if (follow.following) towardEnd = false
+            }
+        }
+    }
+    // Observe measured height, including streamed edits to the same row and the typing footer.
     val keyboardVisible = runtimeEnv.keyboard.visible
-    LaunchedEffect(keyboardVisible) {
-        if (keyboardVisible && sortedMessages.isNotEmpty()) {
-            listState.animateScrollToItem(sortedMessages.size - 1)
-        }
-    }
-
-    // 表情/+ 面板弹起时同样滚到底部（面板是应用内的 layout 变化，没有系统 inset 事件）
-    LaunchedEffect(hasOpenInputPanel) {
-        if (hasOpenInputPanel && sortedMessages.isNotEmpty()) {
-            listState.animateScrollToItem(sortedMessages.size - 1)
+    LaunchedEffect(channel.channelId, keyboardVisible, hasOpenInputPanel, active, editorCovered) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val tail = layout.visibleItemsInfo.lastOrNull()
+            Triple(layout.viewportEndOffset, tail?.key, tail?.size)
+        }.collect {
+            if (mayFollow() && currentRows.isNotEmpty() && listState.canScrollForward) {
+                listState.scrollToItem(currentRows.size)
+            }
         }
     }
 
@@ -1171,19 +1284,7 @@ fun MessagePage(
                         },
                         onSelected = { _, index ->
                             val pin = openedPins.getOrNull(index)
-                            if (pin != null) scope.launch {
-                                val window = withContext(Dispatchers.Default) {
-                                    PrivChat.client.getMessagesAround(channel.channelId, channel.channelType, pin.messageId, 25u, 25u)
-                                        .fold(onSuccess = { PrivChat.client.getLocalMessagesAround(channel.channelId, channel.channelType, pin.messageId).getOrNull() },
-                                            onFailure = { null })
-                                }
-                                val anchor = GroupPinPolicy.sourceAnchor(channel.channelId, pin.messageId, window)
-                                if (anchor != null && window != null) {
-                                    jumpPending = true
-                                    PrivChat.updateMessages(channel.channelId, window)
-                                    pendingFocusLocalId = anchor.id
-                                } else Toast.error(strings.globalSearchAnchorMissing)
-                            }
+                            if (pin != null) requestJump(pin.messageId)
                         },
                     )
                 },
@@ -1244,250 +1345,278 @@ fun MessagePage(
                                 .orEmpty()
                         }
 
-                        // SDK-HISTORY-5：上滑到顶加载更早历史。读本地为渲染真源，触界时由 SDK
-                        // 用 get 补缺口回填本地并 prepend；reachedBeginning 由 **SDK 持久化的
-                        // hasMoreBefore** 驱动（非 UI 猜测），按 channel 重置；稳定 key 让 prepend
-                        // 后视图锚点自动保持。
-                        var loadingOlder by remember(channel.channelId) { mutableStateOf(false) }
-                        var reachedBeginning by remember(channel.channelId) { mutableStateOf(false) }
-                        if (onLoadOlder != null) {
-                            // ⚠️ 这个 effect **只能**按 channel 存活，绝不能把滚动位置或列表长度
-                            // 当 key。
-                            //
-                            // 之前的写法是 `LaunchedEffect(firstVisibleIdx, sortedMessages.size,
-                            // reachedBeginning)`：触界发起加载后，用户手指还在滑，`firstVisibleIdx`
-                            // 立刻从 1 变成 0 —— effect 因 key 变化被取消，正挂起的 onLoadOlder 一起
-                            // 被取消，末尾的 `loadingOlder = false` 再也执行不到。于是标志位永久卡在
-                            // true，该会话的翻页彻底死掉：服务端一直回 hasMore=true，用户却再也拉不到
-                            // 更早的消息。实测日志：`idx=1 loading=false` 紧接 `idx=0 loading=true`，
-                            // 而 SDK 侧一行都没打——调用在挂起点被取消了。
-                            //
-                            // 用 snapshotFlow 观察位置：effect 本身不随滚动重启，加载得以跑完。
-                            val messagesState = rememberUpdatedState(sortedMessages)
-                            val initDoneState = rememberUpdatedState(hasInitialLoadCompleted)
-                            LaunchedEffect(channel.channelId, onLoadOlder) {
-                                snapshotFlow { listState.firstVisibleItemIndex }
-                                    .collect { idx ->
-                                        val rows = messagesState.value
-                                        if (idx > 1 || loadingOlder || reachedBeginning ||
-                                            rows.isEmpty() || !initDoneState.value
-                                        ) return@collect
-                                        val oldest = rows.firstOrNull { it.serverMessageId != null }
-                                            ?.serverMessageId ?: return@collect
-                                        loadingOlder = true
-                                        try {
-                                            onLoadOlder.invoke(
-                                                channel.channelId,
-                                                channel.channelType,
-                                                oldest,
-                                            ).onSuccess { (count, hasMore) ->
-                                                if (!hasMore || count == 0) reachedBeginning = true
-                                            }
-                                        } finally {
-                                            // 即使这一轮被取消也必须复位，否则一次取消就让翻页永久失效。
-                                            loadingOlder = false
-                                        }
+                        val older by rememberUpdatedState(onLoadOlder)
+                        val edge by rememberUpdatedState(remember(sortedMessages, nextCursor) {
+                            nextCursor?.let { cursor -> sortedMessages.indexOfFirst { it.serverMessageId == cursor } }
+                        })
+                        val historyCursor by remember(channel.channelId, listState) {
+                            derivedStateOf {
+                                if (active && initialPositioned && hasInitialLoadCompleted && !jumpPending &&
+                                    listState.firstVisibleItemIndex <= 1 && older != null
+                                ) currentRows.firstNotNullOfOrNull { it.serverMessageId } else null
+                            }
+                        }
+                        LaunchedEffect(channel.channelId) {
+                            snapshotFlow {
+                                historyCursor?.let { Triple(it, reconnect, historyFeedback.retryGeneration) }
+                            }.collect { signal ->
+                                val load = older ?: return@collect
+                                val ticket = paging.begin(TimelineDirection.Older, signal?.first ?: return@collect)
+                                    ?: return@collect
+                                historyFeedback.start(ticket)
+                                val slowHint = launch {
+                                    historyFeedback.showIfSlow(ticket)
+                                }
+                                try {
+                                    load(channel.channelId, channel.channelType, ticket.cursor).onSuccess { (_, more) ->
+                                        paging.finish(ticket, more)
+                                    }.onFailure {
+                                        historyFeedback.fail(ticket)
                                     }
+                                } finally {
+                                    slowHint.cancel()
+                                    historyFeedback.end(ticket)
+                                    paging.cancel(ticket)
+                                }
+                            }
+                        }
+                        val atNewerEdge by remember(channel.channelId, listState) {
+                            derivedStateOf {
+                                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                                val boundary = edge ?: -1
+                                active && !jumpPending && boundary >= 0 && last >= boundary - 1
+                            }
+                        }
+                        LaunchedEffect(channel.channelId) {
+                            snapshotFlow {
+                                if (atNewerEdge) nextCursor?.let { Triple(it, reconnect, feedback.retryGeneration) }
+                                else null
+                            }.collect { signal ->
+                                val ticket = paging.begin(TimelineDirection.Newer, signal?.first ?: return@collect)
+                                    ?: return@collect
+                                feedback.start(ticket)
+                                val slowHint = launch {
+                                    feedback.showIfSlow(ticket)
+                                }
+                                try {
+                                    val page = loadChatTimelineWindow(channel.channelId, channel.channelType, ticket.cursor)
+                                    if (page == null) {
+                                        feedback.fail(ticket)
+                                        return@collect
+                                    }
+                                    if (paging.finish(ticket, page.next != null)) {
+                                        nextCursor = page.next
+                                        PrivChat.updateMessages(channel.channelId, page.rows)
+                                        lastSeenLastId = PrivChat.cachedMessages(channel.channelId).lastOrNull()?.id
+                                    }
+                                } finally {
+                                    slowHint.cancel()
+                                    feedback.end(ticket)
+                                    paging.cancel(ticket)
+                                }
                             }
                         }
 
-                        GearLazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .alpha(if (initialPositioned || sortedMessages.isEmpty()) 1f else 0f),
-                            state = listState,
-                        ) {
-                            items(
-                                count = sortedMessages.size,
-                                key = { sortedMessages[it].id.toLong() },
-                            ) { index ->
-                                val message = sortedMessages[index]
-                                val isSelf = currentUserId?.let { message.isSelf(it) } ?: false
-                                val previous = if (index > 0) sortedMessages[index - 1] else null
-                                val senderDisplayName = if (!channel.isDm && !isSelf) {
-                                    resolveGroupMessageSenderName(
-                                        message.fromUid,
-                                        channel.channelId,
-                                        allGroupMembers,
-                                        knownUsers,
-                                    )
-                                } else {
-                                    channel.displayName.ifBlank { message.fromUid.toString() }
-                                }
-
-                                // UX-11 时间合并 + UX-5 跨日分隔线（日期优先于时间）
-                                MessageGroupDivider(previous = previous, current = message)
-
-                                if (unreadDividerAnchorId == message.id && initialUnreadSnapshot > 0) {
-                                    UnreadDivider(count = initialUnreadSnapshot)
-                                }
-
-                                val senderMember = if (!channel.isDm && !isSelf) {
-                                    groupMembersForChannel.firstOrNull { it.userId == message.fromUid }
-                                } else null
-                                MessageRow(
-                                    message = message,
-                                    isSelf = isSelf,
-                                    showAvatar = !channel.isDm || !isSelf,
-                                    channelDisplayName = channel.displayName,
-                                    senderDisplayName = senderDisplayName,
-                                    showSenderName = !channel.isDm && !isSelf,
-                                    senderRole = senderMember?.role?.takeIf { it == 1 || it == 2 },
-                                    senderAvatarUrl = when {
-                                        channel.isDm && !isSelf ->
-                                            channel.avatarUrl ?: channel.peerAvatarUrl
-                                        else -> senderMember?.avatar?.takeIf { it.isNotBlank() }
-                                    },
-                                    redPacketStatusOf = { redPacketStatusMap[it] ?: 0 },
-                                    // 只有自己撤回的文本、且还在时限内，才给「重新编辑」。
-                                    onReEdit = if (isSelf && message.isRevoked) {
-                                        RecallDrafts.peek(message.id)?.let { original ->
-                                            {
-                                                val consumed = RecallDrafts.consume(message.id)
-                                                if (consumed != null) {
-                                                    // 输入框里已经有字就接在后面，不要把用户
-                                                    // 正在写的东西冲掉。
-                                                    inputText = if (inputText.isBlank()) {
-                                                        consumed
-                                                    } else {
-                                                        inputText.trimEnd() + " " + consumed
-                                                    }
-                                                    composerFocusNonce += 1
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        null
-                                    },
-                                    onAvatarClick = if (!isSelf) onAvatarClick else null,
-                                    onPageLinkClick = onPageLinkClick?.takeIf {
-                                        val target = message.pageLinks().singleOrNull()
-                                        val recipient = target?.params?.get("recipient_id")
-                                        target?.route != "workspace.task" || (channel.isDm && !isSelf &&
-                                            (message.fromUid == 1uL || (peerUserId == message.fromUid && peerUserType?.toInt() == 3)) &&
-                                            (recipient == null || recipient == currentUserId?.toString()))
-                                    },
-                                    onMentionClick = onAvatarClick?.let { open ->
-                                        { userId, name ->
-                                            // 名字优先，SDK 给的 userId 兜底——顺序是刻意的。
-                                            //
-                                            // SDK 把第 N 个 @ 配给 mentioned_user_ids 的第 N 项
-                                            // （privchat-sdk message_content.rs 的 scan_entities）。
-                                            // 文本里只要多一个不是提及的 `@xxx`，后面每一个 @ 都会
-                                            // 错位配到别人身上——点 @张三 打开李四的资料，比复制更糟，
-                                            // 因为它看起来是对的。名字是用户实际点到的那串字符，
-                                            // 群成员里唯一匹配时它比位置更可信。
-                                            // 同名多人 / 成员改过名 → 匹配不到，退回 userId。
-                                            val byName = groupMembersForChannel
-                                                .filter { it.displayName == name }
-                                                .singleOrNull()
-                                                ?.userId
-                                            val resolved = byName ?: userId
-                                            if (resolved != null) open(resolved)
-                                        }
-                                    },
-                                    onAvatarLongPress = if (!channel.isDm && !isSelf) { userId, name ->
-                                        val ins = appendMention(inputText, name, userId)
-                                        inputText = ins.text
-                                        mentionSpans.add(ins.span)
-                                        mentionAtIndex = null
-                                    } else null,
-                                    peerReadPts = peerReadPts,
-                                    reactions = messageReactions[message.id].orEmpty(),
-                                    selfUserId = currentUserId,
-                                    selfAvatar = selfAvatar,
-                                    onRequestForward = onRequestForward,
-                                    onReportMessage = onReportMessage,
-                                    onVideoPreview = onVideoPreview,
-                                    onImagePreview = onImagePreview,
-                                    onRedPacketClick = onRedPacketClick,
-                                    onMoneyTransferClick = onMoneyTransferClick,
-                                    onReply = { target ->
-                                        if (target.serverMessageId == null) {
-                                            Toast.error(strings.messageOriginalNotSentYet)
-                                        } else {
-                                            pendingReply = target
-                                            // 🔴 每次都要焦点，不能只在"进入回复态"时要。
-                                            //
-                                            // 长按菜单本身会收键盘（弹层默认如此），所以从菜单里
-                                            // 点回复，键盘必须由这里还回来。而如果只看
-                                            // pendingReply 从 null 变成非 null，第二次回复就没
-                                            // 有变化可言——已经在回复态里再回复另一条，键盘就
-                                            // 再也不回来了。
-                                            composerFocusNonce += 1
-                                        }
-                                    },
-                                    replyLookup = { serverId -> messagesByServerId[serverId] },
-                                    senderLabelOf = { uid ->
-                                        when {
-                                            uid == currentUserId -> strings.messageSenderSelf
-                                            channel.isDm -> channel.displayName.ifBlank { uid.toString() }
-                                            // 走全局唯一入口（IDENTITY_STORE_SPEC §5.2：
-                                            // remark > nickname > username > uid）。
-                                            // 这里曾经只查 groupMembersForChannel，发言人不在
-                                            // 已加载的成员列表里就直接显示 uid——而 user 实体
-                                            // 同步维护的那张表里其实有他的名字，只是没人去读。
-                                            else -> resolveGroupMessageSenderName(
-                                                uid,
-                                                channel.channelId,
-                                                allGroupMembers,
-                                                knownUsers,
-                                            )
-                                        }
-                                    },
-                                    onReplyClick = { target ->
-                                        val idx = sortedMessages.indexOf(target)
-                                        if (idx >= 0) {
-                                            scope.launch {
-                                                listState.animateScrollToItem(idx)
-                                                highlightMessageId = target.id
-                                            }
-                                        }
-                                    },
-                                    isHighlighted = highlightMessageId == message.id,
-                                    canPin = canPinMessages,
-                                    isPinned = pinnedMessageIds.contains(message.serverMessageId),
-                                    canUnpin = pinnedMessages.firstOrNull { it.messageId == message.serverMessageId }
-                                        ?.let(::canUnpinMessage) ?: false,
-                                    onPinMessage = { target, pin ->
-                                        val serverId = target.serverMessageId
-                                        if (serverId == null) {
-                                            Toast.error(strings.messageOriginalNotSentYet)
-                                        } else if (canPinMessages && (pin || pinnedMessages.firstOrNull {
-                                                it.messageId == serverId
-                                            }?.let(::canUnpinMessage) == true)) {
-                                            scope.launch {
-                                                withContext(Dispatchers.Default) {
-                                                    // 群聊 channelId == groupId（同值）。
-                                                    PrivChat.client.groupPinMessage(
-                                                        groupId = channel.channelId,
-                                                        channelId = channel.channelId,
-                                                        messageId = serverId,
-                                                        pinned = pin,
-                                                    )
-                                                }.onSuccess {
-                                                    refreshPinnedMessages()
-                                                    Toast.success(
-                                                        if (pin) strings.messagePinSuccess
-                                                        else strings.messageUnpinSuccess
-                                                    )
-                                                }.onFailure { error ->
-                                                    Toast.error(GroupUiError.message(error, strings.networkError))
-                                                }
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                            item {
+                        val timeline = remember(channel.channelId, sortedMessages) {
+                            TimelinePage(sortedMessages) { it.id.toLong() }
+                        }
+                        Timeline(
+                            page = timeline,
+                            footer = {
                                 TypingBubble(
                                     channelId = channel.channelId,
                                     peerName = channel.displayName,
                                 )
+                            },
+                            modifier = intent
+                                .fillMaxSize()
+                                .alpha(if (sortedMessages.isEmpty() || (initialPositioned && (restoredPosition == null || scrollRestored))) 1f else 0f),
+                            state = listState,
+                        ) { index, message ->
+                            val isSelf = currentUserId?.let { message.isSelf(it) } ?: false
+                            val previous = if (index > 0) sortedMessages[index - 1] else null
+                            val senderDisplayName = if (!channel.isDm && !isSelf) {
+                                resolveGroupMessageSenderName(
+                                    message.fromUid,
+                                    channel.channelId,
+                                    allGroupMembers,
+                                    knownUsers,
+                                )
+                            } else {
+                                channel.displayName.ifBlank { message.fromUid.toString() }
                             }
+
+                            // UX-11 时间合并 + UX-5 跨日分隔线（日期优先于时间）
+                            MessageGroupDivider(previous = previous, current = message)
+
+                            if (unreadDividerAnchorId == message.id && initialUnreadSnapshot > 0) {
+                                UnreadDivider(count = initialUnreadSnapshot)
+                            }
+
+                            val senderMember = if (!channel.isDm && !isSelf) {
+                                groupMembersForChannel.firstOrNull { it.userId == message.fromUid }
+                            } else null
+                            MessageRow(
+                                message = message,
+                                isSelf = isSelf,
+                                showAvatar = !channel.isDm || !isSelf,
+                                channelDisplayName = channel.displayName,
+                                senderDisplayName = senderDisplayName,
+                                showSenderName = !channel.isDm && !isSelf,
+                                senderRole = senderMember?.role?.takeIf { it == 1 || it == 2 },
+                                senderAvatarUrl = when {
+                                    channel.isDm && !isSelf ->
+                                        channel.avatarUrl ?: channel.peerAvatarUrl
+                                    else -> senderMember?.avatar?.takeIf { it.isNotBlank() }
+                                },
+                                redPacketStatusOf = { redPacketStatusMap[it] ?: 0 },
+                                // 只有自己撤回的文本、且还在时限内，才给「重新编辑」。
+                                onReEdit = if (isSelf && message.isRevoked) {
+                                    RecallDrafts.peek(message.id)?.let { original ->
+                                        {
+                                            val consumed = RecallDrafts.consume(message.id)
+                                            if (consumed != null) {
+                                                // 输入框里已经有字就接在后面，不要把用户
+                                                // 正在写的东西冲掉。
+                                                inputText = if (inputText.isBlank()) {
+                                                    consumed
+                                                } else {
+                                                    inputText.trimEnd() + " " + consumed
+                                                }
+                                                composerFocusNonce += 1
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    null
+                                },
+                                onAvatarClick = if (!isSelf) onAvatarClick else null,
+                                onPageLinkClick = onPageLinkClick?.takeIf {
+                                    val target = message.pageLinks().singleOrNull()
+                                    val recipient = target?.params?.get("recipient_id")
+                                    target?.route != "workspace.task" || (channel.isDm && !isSelf &&
+                                        (message.fromUid == 1uL || (peerUserId == message.fromUid && peerUserType?.toInt() == 3)) &&
+                                        (recipient == null || recipient == currentUserId?.toString()))
+                                },
+                                onMentionClick = onAvatarClick?.let { open ->
+                                    { userId, name ->
+                                        // 名字优先，SDK 给的 userId 兜底——顺序是刻意的。
+                                        //
+                                        // SDK 把第 N 个 @ 配给 mentioned_user_ids 的第 N 项
+                                        // （privchat-sdk message_content.rs 的 scan_entities）。
+                                        // 文本里只要多一个不是提及的 `@xxx`，后面每一个 @ 都会
+                                        // 错位配到别人身上——点 @张三 打开李四的资料，比复制更糟，
+                                        // 因为它看起来是对的。名字是用户实际点到的那串字符，
+                                        // 群成员里唯一匹配时它比位置更可信。
+                                        // 同名多人 / 成员改过名 → 匹配不到，退回 userId。
+                                        val byName = groupMembersForChannel
+                                            .filter { it.displayName == name }
+                                            .singleOrNull()
+                                            ?.userId
+                                        val resolved = byName ?: userId
+                                        if (resolved != null) open(resolved)
+                                    }
+                                },
+                                onAvatarLongPress = if (!channel.isDm && !isSelf) { userId, name ->
+                                    val ins = appendMention(inputText, name, userId)
+                                    inputText = ins.text
+                                    mentionSpans.add(ins.span)
+                                    mentionAtIndex = null
+                                } else null,
+                                peerReadPts = peerReadPts,
+                                reactions = messageReactions[message.id].orEmpty(),
+                                selfUserId = currentUserId,
+                                selfAvatar = selfAvatar,
+                                onRequestForward = onRequestForward,
+                                onReportMessage = onReportMessage,
+                                onVideoPreview = onVideoPreview,
+                                onImagePreview = onImagePreview,
+                                onRedPacketClick = onRedPacketClick,
+                                onMoneyTransferClick = onMoneyTransferClick,
+                                onReply = { target ->
+                                    if (target.serverMessageId == null) {
+                                        Toast.error(strings.messageOriginalNotSentYet)
+                                    } else {
+                                        pendingReply = target
+                                        // 🔴 每次都要焦点，不能只在"进入回复态"时要。
+                                        //
+                                        // 长按菜单本身会收键盘（弹层默认如此），所以从菜单里
+                                        // 点回复，键盘必须由这里还回来。而如果只看
+                                        // pendingReply 从 null 变成非 null，第二次回复就没
+                                        // 有变化可言——已经在回复态里再回复另一条，键盘就
+                                        // 再也不回来了。
+                                        composerFocusNonce += 1
+                                    }
+                                },
+                                replyLookup = { serverId -> messagesByServerId[serverId] },
+                                senderLabelOf = { uid ->
+                                    when {
+                                        uid == currentUserId -> strings.messageSenderSelf
+                                        channel.isDm -> channel.displayName.ifBlank { uid.toString() }
+                                        // 走全局唯一入口（IDENTITY_STORE_SPEC §5.2：
+                                        // remark > nickname > username > uid）。
+                                        // 这里曾经只查 groupMembersForChannel，发言人不在
+                                        // 已加载的成员列表里就直接显示 uid——而 user 实体
+                                        // 同步维护的那张表里其实有他的名字，只是没人去读。
+                                        else -> resolveGroupMessageSenderName(
+                                            uid,
+                                            channel.channelId,
+                                            allGroupMembers,
+                                            knownUsers,
+                                        )
+                                    }
+                                },
+                                onReplyClick = ::requestJump,
+                                isHighlighted = highlightMessageId == message.id,
+                                onHighlightFrame = { if (highlightMessageId == it) maskReady = it },
+                                canPin = canPinMessages,
+                                isPinned = pinnedMessageIds.contains(message.serverMessageId),
+                                canUnpin = pinnedMessages.firstOrNull { it.messageId == message.serverMessageId }
+                                    ?.let(::canUnpinMessage) ?: false,
+                                onPinMessage = { target, pin ->
+                                    val serverId = target.serverMessageId
+                                    if (serverId == null) {
+                                        Toast.error(strings.messageOriginalNotSentYet)
+                                    } else if (canPinMessages && (pin || pinnedMessages.firstOrNull {
+                                            it.messageId == serverId
+                                        }?.let(::canUnpinMessage) == true)) {
+                                        scope.launch {
+                                            withContext(Dispatchers.Default) {
+                                                // 群聊 channelId == groupId（同值）。
+                                                PrivChat.client.groupPinMessage(
+                                                    groupId = channel.channelId,
+                                                    channelId = channel.channelId,
+                                                    messageId = serverId,
+                                                    pinned = pin,
+                                                )
+                                            }.onSuccess {
+                                                refreshPinnedMessages()
+                                                Toast.success(
+                                                    if (pin) strings.messagePinSuccess
+                                                    else strings.messageUnpinSuccess
+                                                )
+                                            }.onFailure { error ->
+                                                Toast.error(GroupUiError.message(error, strings.networkError))
+                                            }
+                                        }
+                                    }
+                                },
+                            )
                         }
 
-                        if (dateHeaderVisible && headerLabel.isNotBlank()) {
+                        if (voiceRecordingState == VoiceRecordingState.IDLE) {
+                            if (historyCursor != null) {
+                                PagingHint(historyFeedback, strings, history = true) {
+                                    historyFeedback.retry(historyCursor)
+                                }
+                            }
+                            if (atNewerEdge) {
+                                PagingHint(feedback, strings, history = false) {
+                                    if (atNewerEdge) feedback.retry(nextCursor)
+                                }
+                            }
+                        }
+                        if (dateHeaderVisible && headerLabel.isNotBlank() && (historyCursor == null || !historyFeedback.visible)) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1513,6 +1642,7 @@ fun MessagePage(
                         onClick = {
                             scope.launch {
                                 if (sortedMessages.isNotEmpty()) {
+                                    follow.returnToEnd()
                                     listState.animateScrollToItem(sortedMessages.size - 1)
                                 }
                                 newMsgBubbleCount = 0
@@ -1596,6 +1726,8 @@ fun MessagePage(
 
         // 输入框
         MessageInputBar(
+            channelId = channel.channelId,
+            recovered = recovered,
             onCall = com.netonstream.privchat.ui.call.rememberChatCallAction(channel.channelId, channel.displayName,
                 channel.peerAvatarUrl?.takeIf { it.isNotBlank() } ?: channel.avatarUrl.orEmpty()),
             text = inputText,
@@ -1827,7 +1959,7 @@ fun MessagePage(
                     mentionSpans.clear()
                     pendingReply = null
                     // UX-9：成功调用发送路径后立刻清掉持久草稿；onDispose 只在退出会话时兜底。
-                    PrivChat.saveDraft(channel.channelId, null)
+                    PrivChat.saveEditorDraft(draftSession, channel.channelId, null)
                     if (typingActive) {
                         typingActive = false
                         scope.launch {
@@ -2107,8 +2239,9 @@ private fun MessageRow(
     onReply: ((MessageEntry) -> Unit)? = null,
     replyLookup: ((String) -> MessageEntry?)? = null,
     senderLabelOf: ((ULong) -> String)? = null,
-    onReplyClick: ((MessageEntry) -> Unit)? = null,
+    onReplyClick: ((ULong) -> Unit)? = null,
     isHighlighted: Boolean = false,
+    onHighlightFrame: (ULong) -> Unit,
     /** 群主/管理员可在该群置顶消息（DM / 普通成员为 false）。 */
     canPin: Boolean = false,
     /** 该消息当前是否已被置顶。 */
@@ -2365,8 +2498,8 @@ private fun MessageRow(
                                 original = original,
                                 isSelf = isSelf,
                                 senderLabelOf = senderLabelOf,
-                                onClick = if (original != null && onReplyClick != null) {
-                                    { onReplyClick.invoke(original) }
+                                onClick = if (onReplyClick != null) {
+                                    { replyId.toULongOrNull()?.let(onReplyClick) }
                                 } else null,
                             )
                         }
@@ -2385,6 +2518,12 @@ private fun MessageRow(
                             channelDisplayName = channelDisplayName,
                             redPacketStatusOf = redPacketStatusOf,
                         )
+                    }
+                    if (isHighlighted && flashAlpha > 0f) {
+                        LaunchedEffect(message.id) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            onHighlightFrame(message.id)
+                        }
                     }
                     if (flashAlpha > 0f) {
                         Box(
@@ -2914,6 +3053,8 @@ private fun NewMessagesBubble(count: Int, onClick: () -> Unit) {
  */
 @Composable
 private fun MessageInputBar(
+    channelId: ULong,
+    recovered: ChatEdit?,
     text: String,
     onTextChange: (String) -> Unit,
     panelMode: InputPanelMode,
@@ -2996,6 +3137,56 @@ private fun MessageInputBar(
     }
     val plusPages = remember(plusActions) { plusActions.chunked(8) }
     val emojiEditor = rememberAppleEmojiEditorController(text, onTextChange)
+    val editorMemory = LocalChatEditorMemory.current
+    val windowActive = LocalChatWindowActive.current
+    var restoreFocus by remember { mutableStateOf(recovered?.focused == true) }
+    var resumePending by remember(channelId, emojiEditor) { mutableStateOf(false) }
+    // ArkUI resets the range when the native TextArea acquires focus. Publish it once
+    // after that transition, never over a new edit or an active IME composition.
+    val ohosEditor = com.tencent.kuikly.compose.ui.platform.LocalConfiguration.current.platform == "ohos"
+    val deferRange = ohosEditor &&
+        recovered?.focused == true && recovered.start != recovered.end
+    val activeWindow by rememberUpdatedState(windowActive)
+    val imeShown by rememberUpdatedState(keyboardHeight > 0.dp)
+    LaunchedEffect(emojiEditor, channelId) {
+        val edit = recovered ?: return@LaunchedEffect
+        if (deferRange) {
+            val state = emojiEditor.state
+            fun changed() = state.text.toString() != edit.text || state.composition != null ||
+                editorMemory?.composing(channelId) == true
+            // Focus may precede keyboard attachment. A physical keyboard may never produce insets.
+            val focused = kotlinx.coroutines.withTimeoutOrNull(1500) {
+                snapshotFlow { inputFocused || !activeWindow || changed() }.first { it }
+            } ?: false
+            if (!focused || !inputFocused || !activeWindow || changed()) return@LaunchedEffect
+            kotlinx.coroutines.withTimeoutOrNull(350) {
+                snapshotFlow { imeShown || !activeWindow || !inputFocused || changed() }.first { it }
+            }
+            androidx.compose.runtime.withFrameNanos { }
+            if (!activeWindow || !inputFocused || changed() || !state.selection.collapsed ||
+                state.selection.end != state.text.length) return@LaunchedEffect
+        }
+        emojiEditor.state.edit {
+            selection = com.tencent.kuikly.compose.ui.text.TextRange(
+                edit.start.coerceIn(0, length), edit.end.coerceIn(0, length)
+            )
+        }
+    }
+    LaunchedEffect(windowActive, restoreFocus) {
+        if (windowActive && restoreFocus) {
+            restoreFocus = false
+            pendingAutoFocus = true
+        }
+    }
+    val nativeComposition = editorMemory?.nativeComposition?.collectAsState()
+    LaunchedEffect(emojiEditor, editorMemory, channelId) {
+        if (editorMemory != null) snapshotFlow {
+            val state = emojiEditor.state
+            if (nativeComposition?.value == true || state.composition != null) null else ChatEdit(
+                state.text.toString(), state.selection.start, state.selection.end, inputFocused || restoreFocus || resumePending
+            )
+        }.collect { editorMemory.publish(channelId, it) }
+    }
     // 输入栏的两级高度：中间的单行输入框 / 「按住 说话」比两侧按钮高一档，两侧的圆形
     // 按钮与发送按钮是 gearui `ButtonSize.SMALL` 的 36dp。一样高时中间那条撑不起来，
     // 整条栏子看着又扁又挤。
@@ -3016,8 +3207,8 @@ private fun MessageInputBar(
     // 也跟着 focusRequestNonce 重跑：pendingAutoFocus 只在文本框真的拿到焦点时才归零，
     // 上一次没落地就还是 true——再置一次 true 不是变化，这个 effect 就不会重跑，
     // 于是"第二次请求焦点"悄悄丢掉了。
-    LaunchedEffect(voiceMode, pendingAutoFocus, focusRequestNonce, stickerSearchActive) {
-        if (!voiceMode && pendingAutoFocus && !stickerSearchActive) {
+    LaunchedEffect(voiceMode, pendingAutoFocus, focusRequestNonce, stickerSearchActive, ohosEditor && windowActive) {
+        if ((!ohosEditor || windowActive) && !voiceMode && pendingAutoFocus && !stickerSearchActive) {
             // 等 textarea 完成组合并挂上原生输入视图，再请求焦点。焦点先到位、
             // 随后 show() 才能把软键盘唤起（先 show 后 focus 会被忽略）。
             delay(80)
@@ -3039,8 +3230,66 @@ private fun MessageInputBar(
         }
     }
     val hostVisible = displayedPanelMode != InputPanelMode.NONE || pendingPanelMode != null || reservePanelHost
+    // ArkUI detaches RichEditor on window blur while Compose may still report focus.
+    // Re-arm only an editor that owned focus before the switch.
+    val resumeEditor = remember(channelId, emojiEditor) { EditorReactivation() }
+    val blocked = voiceMode || hostVisible || stickerSearchActive || com.gearui.overlay.isEditorBlockedByModal()
+    LaunchedEffect(windowActive, blocked, resumeEditor) {
+        if (!ohosEditor) return@LaunchedEffect
+        val state = emojiEditor.state
+        val composing = state.composition != null || editorMemory?.composing(channelId) == true
+        val owned = inputFocused || resumePending
+        if (blocked || composing) resumePending = false
+        val resume = resumeEditor.transition(windowActive, owned, blocked || composing)
+        if (!windowActive && owned && !blocked && !composing) {
+            // Retain intent for persistence and a second switch during the next request.
+            resumePending = true
+            if (inputFocused) focusManager.clearFocus(force = true)
+        }
+        if (!resume) return@LaunchedEffect
+        val before = state.text.toString()
+        val range = state.selection
+        fun unchanged() = activeWindow && state.text.toString() == before &&
+            state.composition == null && editorMemory?.composing(channelId) != true
+        androidx.compose.runtime.withFrameNanos { }
+        if (!unchanged() || state.selection != range) {
+            resumePending = false
+            return@LaunchedEffect
+        }
+        if (inputFocused) {
+            resumePending = false
+            return@LaunchedEffect
+        }
+        inputFocusRequester.requestFocus()
+        kotlinx.coroutines.withTimeoutOrNull(500) { snapshotFlow { inputFocused }.first { it } }
+        resumePending = false
+        if (!inputFocused || !unchanged()) return@LaunchedEffect
+        keyboardController?.show()
+        delay(150)
+        if (inputFocused && unchanged() && state.selection.collapsed && state.selection.end == before.length &&
+            range != state.selection) state.edit { selection = range }
+    }
     // 过渡期间用键盘高度撑起面板区域，使输入框位置保持不动；panel 显示时 bottom padding 切换为 collapsed inset
     val effectivePanelHeight = ((lastKeyboardHeight - panelTopSpacing.value).coerceAtLeast(panelHostHeight.value)).dp
+    val obstacle = LocalComposerAvoidance.current
+    val density = LocalDensity.current
+    var editorHeight by remember { mutableStateOf(inputControlHeight) }
+    val watching = obstacle != null && inputFocused && windowActive && !voiceMode &&
+        !hostVisible && !stickerSearchActive && keyboardHeight <= 0.dp &&
+        !com.gearui.overlay.isEditorBlockedByModal()
+    var placement by remember(channelId, watching, obstacle) { mutableStateOf(ComposerPlacement()) }
+    val localLift = placement.padding.dp
+    val heightCap = placement.maxEditorHeight
+    LaunchedEffect(channelId, watching, obstacle, editorHeight, systemSafeAreaBottom) {
+        if (!watching || obstacle == null) return@LaunchedEffect
+        val cadence = ComposerCadence()
+        while (true) {
+            // Always measure the original row, never the already lifted editor.
+            val next = obstacle.placement(editorHeight.value + 16f, systemSafeAreaBottom.value)
+            placement = if (next.padding.isFinite() && next.padding > 0f) next else ComposerPlacement()
+            kotlinx.coroutines.delay(cadence.delayMillis(placement))
+        }
+    }
     val effectiveBottomPadding = if (hostVisible && !stickerSearchActive) {
         systemSafeAreaBottom
     } else {
@@ -3145,6 +3394,13 @@ private fun MessageInputBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            // A detached panel is not a window inset. Move just this row over the
+            // list, without consuming its viewport or displacing the scroll anchor.
+            .then(
+                if (localLift > effectiveBottomPadding) {
+                    Modifier.offset(y = effectiveBottomPadding - localLift)
+                } else Modifier
+            )
             // 整条输入栏都算"输入区域"，不只是那个文本框。
             // 发送/表情/加号在框外面，但它们属于输入这件事——发一条就把键盘收掉不是
             // 用户要的。规则是「点在输入区域内不收键盘」，区域由这里划定。
@@ -3273,7 +3529,15 @@ private fun MessageInputBar(
                         // 「这里能打字」改由边框传达，由专用输入包装绘制。
                         // 没有边框时，muted 底色和输入栏背景太接近，整条看起来是一片背景
                         // 而不是一个可点的输入框。
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).then(
+                            if (obstacle == null) Modifier else Modifier.onSizeChanged {
+                                // Do not feed the constrained viewport back as the natural row height.
+                                if (placement.maxEditorHeight == null) editorHeight = with(density) { it.height.toDp() }
+                            }
+                        ).then(
+                            if (heightCap != null && heightCap.isFinite() && heightCap >= inputControlHeight.value)
+                                Modifier.heightIn(max = heightCap.dp) else Modifier
+                        ),
                         maxLines = 8,
                         // 单行要和「按住 说话」**一样高**（inputControlHeight），否则语音/键盘
                         // 切换时整条栏子会跳，两侧按钮也对不齐中线。
@@ -4139,4 +4403,37 @@ private fun resolveMentionEdit(
             MentionSpan(span.start - removedBefore, span.end - removedBefore, span.userId)
         }
     return output to survivors
+}
+
+@Composable
+private fun PagingHint(
+    feedback: TimelineFeedback,
+    strings: PrivChatStrings,
+    history: Boolean,
+    onRetry: () -> Unit,
+) {
+    val failed = feedback.status == TimelineFeedback.Status.Failed
+    if (feedback.visible) {
+        Box(Modifier.fillMaxSize().padding(vertical = 12.dp), contentAlignment = if (history) Alignment.TopCenter else Alignment.BottomCenter) {
+            val colors = Theme.colors
+            val shape = RoundedCornerShape(22.dp)
+            Box(
+                modifier = Modifier
+                    .clip(shape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.mutedForeground.copy(alpha = 0.2f), shape)
+                    .then(if (failed) Modifier.testTag(if (history) "timeline.history.retry" else "timeline.retry").clickable {
+                        onRetry()
+                    } else Modifier)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (failed) strings.retry else strings.loading,
+                    style = Theme.typography.label,
+                    color = colors.primary,
+                )
+            }
+        }
+    }
 }
