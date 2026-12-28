@@ -27,7 +27,7 @@ import com.netonstream.privchat.ui.components.HighlightedText
 import com.netonstream.privchat.ui.i18n.PrivChatI18n
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.primitives.Badge
 import com.gearui.components.navbar.NavBar
@@ -176,7 +176,7 @@ private fun FriendsTabContent(
 
     // 过滤 + 按首字母分组排序，一次算好缓存住。
     //
-    // 这三步过去裸写在组合体和 GearLazyColumn 的 scope 里，于是**每次重组都全量重算**一遍
+    // 这三步过去裸写在组合体和 LazyColumn 的 scope 里，于是**每次重组都全量重算**一遍
     // filter + groupBy + sortedBy。而 presences 是 online 小绿点的来源、变化频繁，每来一次
     // presence 推送就重算整张好友表——好友一多，切到联系人页的卡顿就是从这里长出来的。
     // 会话页那边（ConversationPage 的 filteredChannels）一直是 remember 的，这里是漏了。
@@ -219,7 +219,7 @@ private fun FriendsTabContent(
     val refreshState = rememberPullRefreshState(refreshing)
 
     Box(modifier = Modifier.fillMaxSize()) {
-    GearLazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (onRefresh != null) pullRefreshItem(state = refreshState, listState = listState, onRefresh = {
             if (!refreshing) { refreshing = true; scope.launch { try { onRefresh() } finally { refreshing = false } } }
         })
@@ -317,7 +317,7 @@ private fun GroupsTabContent(
     val refreshState = rememberPullRefreshState(refreshing)
 
     // 和好友页同一种东西：一张卡片，而不是一列浮在页面底色上的裸 Cell。
-    GearLazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), state = listState) {
         if (onRefresh != null) pullRefreshItem(state = refreshState, listState = listState, onRefresh = {
             if (!refreshing) { refreshing = true; scope.launch { try { onRefresh() } finally { refreshing = false } } }
         })

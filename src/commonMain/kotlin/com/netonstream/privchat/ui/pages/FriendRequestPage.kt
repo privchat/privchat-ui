@@ -15,7 +15,7 @@ import com.netonstream.privchat.ui.i18n.PrivChatStrings
 import com.netonstream.privchat.ui.utils.Formatter
 import com.gearui.theme.Theme
 import com.gearui.foundation.avatar.AvatarSizeTokens
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Text
 import com.gearui.components.navbar.NavBar
 import com.gearui.components.empty.EmptyState
@@ -138,7 +138,7 @@ private fun ReceivedTabContent(
     val sorted = requests.sortedByDescending { it.createdAt }
     val (current, older) = sorted.partition { Formatter.isInCurrentLocalMonth(it.createdAt) }
 
-    GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
         if (current.isNotEmpty()) {
             item { SectionHeader(title = Formatter.currentLocalMonthLabel()) }
             items(current.size) { idx ->
@@ -285,7 +285,7 @@ private fun SentTabContent(
 
     val sorted = requests.sortedByDescending { it.updatedAt }
 
-    GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(sorted.size) { idx ->
             val r = sorted[idx]
             SentRow(

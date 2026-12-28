@@ -23,7 +23,7 @@ import com.netonstream.privchat.ui.i18n.PrivChatI18n
 import com.gearui.theme.Theme
 import com.gearui.theme.groupedBackground
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.components.navbar.NavBar
 import com.gearui.components.textarea.Textarea
@@ -161,7 +161,7 @@ fun ChatSettingsPage(
         )
 
         // 设置列表
-        GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
             // 群聊特有设置：一张卡片，不是一条条通栏白带。
             if (isGroup) {
                 item {

@@ -10,7 +10,7 @@ import com.tencent.kuikly.compose.foundation.layout.Box
 import com.tencent.kuikly.compose.foundation.layout.fillMaxSize
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
-import com.gearui.components.image.GearImage
+import com.gearui.components.image.Image
 import com.gearui.components.image.ImageFit
 import com.tencent.kuikly.compose.ui.layout.onGloballyPositioned
 import com.tencent.kuikly.lifecycle.Lifecycle
@@ -58,7 +58,7 @@ private fun ActiveStickerImage(url: String, label: String, onRetry: () -> Unit) 
     val painter = rememberAsyncImagePainter(StickerImagePolicy.renderUrl(resolvedSource, StickerPlaybackCoordinator.canAnimate(owner)))
     val state by painter.state.collectAsState()
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        GearImage(painter, contentDescription = label, modifier = Modifier.fillMaxSize(), fit = ImageFit.CONTAIN)
+        Image(painter, contentDescription = label, modifier = Modifier.fillMaxSize(), fit = ImageFit.CONTAIN)
         // Native pixels may be visible before the painter receives both success and resolution.
         // Never cover transparent sticker artwork with a loading label while that state lags.
         if (state is AsyncImagePainter.State.Error) {

@@ -7,7 +7,7 @@ import com.netonstream.privchat.ui.i18n.PrivChatI18n
 import com.netonstream.privchat.ui.state.GroupApprovalStore
 import com.gearui.theme.Theme
 import com.gearui.foundation.avatar.AvatarSizeTokens
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Text
 import com.gearui.components.navbar.NavBar
 import com.gearui.components.empty.EmptyState
@@ -66,7 +66,7 @@ fun GroupApprovalPage(
                 contentAlignment = Alignment.Center,
             ) { EmptyState(message = strings.groupApprovalEmpty) }
 
-            else -> GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+            else -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(approvals.size) { i ->
                     val item = approvals[i]
                     ApprovalRow(

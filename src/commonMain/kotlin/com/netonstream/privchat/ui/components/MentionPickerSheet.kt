@@ -20,7 +20,7 @@ import com.gearui.components.searchbar.SearchBar
 import com.gearui.components.searchbar.SearchBarCancel
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.foundation.layout.Spacing
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Icon
 import com.tencent.kuikly.compose.ui.platform.LocalConfiguration
 import com.gearui.foundation.primitives.Text
@@ -194,7 +194,7 @@ fun MentionPickerSheet(
                 val scope = rememberCoroutineScope()
 
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                    GearLazyColumn(modifier = Modifier.fillMaxWidth(), state = listState) {
+                    LazyColumn(modifier = Modifier.fillMaxWidth(), state = listState) {
                         // 「所有人」置顶，且只在没有搜索词时出现：它不参与拼音匹配，
                         // 搜索态里留着它会挤掉真正匹配到的人。多选态也不给——一条
                         // 「@全体成员」已经覆盖了所有人，再加几个人名没有意义。

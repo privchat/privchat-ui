@@ -155,7 +155,7 @@ restyle them.
 - **Components**: `NavBar`, `Tabs`, `Input`, `AutoResizeTextarea`, `Button`,
   `Checkbox`, `Switch`, `Cell`, `SearchBar`, `SwipeCell`, `Swiper`,
   `ActionSheet`, `Dialog` / `ConfirmDialog`, `ContextMenu`, `Toast`,
-  `Loading`, `EmptyState`, `GearImage`, `Icons`, and `Tag`. Chat-specific pieces (message
+  `Loading`, `EmptyState`, `Image`, `Icons`, and `Tag`. Chat-specific pieces (message
   bubbles, the actions menu, the avatar with presence dot, media thumbnails,
   voice bars) are composed from those rather than written from scratch.
 - **Tokens over literals**: colours come from `Theme.colors`, type from
@@ -179,8 +179,8 @@ and animation: those are not a second dependency. GearUI Kit exposes
 on GearUI Kit" means; privchat-ui declares nothing of KuiklyUI itself.
 
 Use GearUI Kit controls for application screens. Choose `StyledText` for highlights,
-the `TextFieldState` overload of `BasicTextField` for IME editing, `GearImage` for
-images, and `GearLazyColumn` or `GearLazyRow` for ordinary lists. Set
+the `TextFieldState` overload of `BasicTextField` for IME editing, `Image` for
+images, and `LazyColumn` or `LazyRow` for ordinary lists. Set
 `clearFocusOnDrag = false` on emoji and sticker panels to keep the editor focused.
 Use `Timeline` for message streams.
 

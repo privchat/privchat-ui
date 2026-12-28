@@ -8,7 +8,7 @@ import com.netonstream.privchat.ui.models.displayName
 import com.netonstream.privchat.ui.components.ChatAvatar
 import com.netonstream.privchat.ui.i18n.PrivChatI18n
 import com.gearui.theme.Theme
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.components.navbar.NavBar
 import com.gearui.components.navbar.NavBarItem
@@ -51,7 +51,7 @@ fun GroupListPage(
                 EmptyState(message = strings.contactGroupsEmpty)
             }
         } else {
-            GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(groups.size) { index ->
                     val group = groups[index]
                     Cell(

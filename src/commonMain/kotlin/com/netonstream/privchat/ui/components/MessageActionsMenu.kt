@@ -232,7 +232,7 @@ fun MessageActionsMenu(
     // 看起来就是「界面乱了」。
     //
     // 冻结之后锚点再动，只可能是列表滚了 → 关闭菜单。
-    // 🔴 不能指望 OverlayDismissPolicy.scroll：它由 GearLazyColumn 的 Compose 手势
+    // 🔴 不能指望 OverlayDismissPolicy.scroll：它由 LazyColumn 的 Compose 手势
     // 回调触发，而菜单是模态 overlay，手指落在遮罩上，列表那层根本收不到指针事件；
     // Kuikly 的列表滚动又是原生滚动视图在做，绕过了 Compose 的手势仲裁。真机实测
     // notifyScroll 一次都没发出来。能观察到滚动的是布局本身——也就是这里的 bounds。
@@ -315,7 +315,7 @@ fun MessageActionsMenu(
                     dismissPolicy = OverlayDismissPolicy(
                         outsideClick = true,
                         backPress = true,
-                        // 兜底而已，别指望它：这条由 GearLazyColumn 的 Compose 手势
+                        // 兜底而已，别指望它：这条由 LazyColumn 的 Compose 手势
                         // 回调触发，而菜单是模态 overlay，手指落在遮罩上，列表那层收不到
                         // 指针事件——真机实测 notifyScroll 一次都没发出来。真正防错位的是
                         // 上面"锚点冻结 + 一动就关"，这里留着是万一将来有非模态的用法。

@@ -24,7 +24,7 @@ import com.gearui.components.toast.Toast
 
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.layout.*
@@ -95,7 +95,7 @@ fun UserProfilePage(
 
         // 可滚动内容
         // Keep profile actions out of the shared drag gesture wrapper.
-        GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
             // 用户头像和信息区域 - 微信风格：左侧头像，右侧信息
             item {
                 Row(
@@ -377,7 +377,7 @@ fun FriendProfilePage(
         )
 
         // 可滚动内容
-        GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
             // 好友头像和信息区域 - 微信风格：左侧头像，右侧信息
             item {
                 Row(

@@ -131,7 +131,7 @@ token，不 fork、不改皮。
 
 - **组件**：`NavBar`、`Tabs`、`Input`、`AutoResizeTextarea`、`Button`、`Checkbox`、`Switch`、
   `Cell`、`SearchBar`、`SwipeCell`、`Swiper`、`ActionSheet`、`Dialog` / `ConfirmDialog`、
-  `ContextMenu`、`Toast`、`Loading`、`EmptyState`、`GearImage`、`Icons`、`Tag`。聊天特有的部件（消息气泡、操作菜单、带在线点的头像、
+  `ContextMenu`、`Toast`、`Loading`、`EmptyState`、`Image`、`Icons`、`Tag`。聊天特有的部件（消息气泡、操作菜单、带在线点的头像、
   媒体缩略图、语音条）都是拿这些拼的，不是从零写的。
 - **用 token 不用字面量**：颜色取 `Theme.colors`，字体取 `Typography`，间距取 `Spacing`，
   圆角取 `Theme.shapes`——kit 自己 CI 里守着的四条轴。kit 换主题，App 整体换皮。
@@ -145,8 +145,8 @@ token，不 fork、不改皮。
   文案按域拆分，任何单个类都不会撞上 Android 的 DEX / 255 参数上限。
 
 业务页优先组合 GearUI Kit 控件。富文本高亮用 `StyledText`，输入法编辑用持有
-`TextFieldState` 的 `BasicTextField`，图片用 `GearImage`，普通滚动列表用
-`GearLazyColumn` 和 `GearLazyRow`。表情和贴纸面板设置 `clearFocusOnDrag = false`
+`TextFieldState` 的 `BasicTextField`，图片用 `Image`，普通滚动列表用
+`LazyColumn` 和 `LazyRow`。表情和贴纸面板设置 `clearFocusOnDrag = false`
 保留编辑器焦点。消息流继续用 `Timeline`。
 
 `./gradlew checkGearUiControls` 检查各 Main 源集，拦截直接引用 Kuikly Material、

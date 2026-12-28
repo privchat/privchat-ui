@@ -19,7 +19,7 @@ import com.gearui.components.button.ButtonTheme
 import com.gearui.components.button.ButtonSize
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.layout.*
 import com.tencent.kuikly.compose.ui.Alignment
@@ -151,7 +151,7 @@ fun SearchUserPage(
                 onScanQrCode?.let { strings.searchUserScan to it },
                 onMyQrCode?.let { strings.searchUserMyQrCode to it },
             )
-            if (entries.isNotEmpty()) GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+            if (entries.isNotEmpty()) LazyColumn(modifier = Modifier.fillMaxSize()) {
                 item {
                     CellGroup(
                         items = entries,

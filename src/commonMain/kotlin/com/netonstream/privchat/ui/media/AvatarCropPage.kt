@@ -18,7 +18,7 @@ import com.tencent.kuikly.compose.ui.draw.clip
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
 import com.tencent.kuikly.compose.ui.input.pointer.pointerInput
-import com.gearui.components.image.GearImage
+import com.gearui.components.image.Image
 import com.gearui.components.image.ImageFit
 import com.tencent.kuikly.compose.ui.platform.LocalDensity
 import com.tencent.kuikly.compose.ui.unit.dp
@@ -120,7 +120,7 @@ fun AvatarCropPage(
                     .clip(com.tencent.kuikly.compose.ui.graphics.RectangleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                GearImage(
+                Image(
                     painter = com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter(
                         model = if (imagePath.startsWith("/")) "file://$imagePath" else imagePath,
                     ),

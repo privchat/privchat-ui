@@ -19,7 +19,7 @@ import com.netonstream.privchat.ui.utils.Formatter
 import com.netonstream.privchat.ui.i18n.PrivChatI18n
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.primitives.Badge
 import com.gearui.primitives.BadgeTheme
@@ -263,7 +263,7 @@ fun ConversationPage(
                     .padding(horizontal = Spacing.lg, vertical = Spacing.xs),
             )
         }
-        GearLazyColumn(
+        LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()

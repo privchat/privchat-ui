@@ -5,7 +5,7 @@ import com.gearui.components.button.Button
 import com.gearui.components.button.ButtonSize
 import com.gearui.components.icon.*
 import com.gearui.components.input.Input
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Icon
 import com.gearui.foundation.primitives.Text
 import com.gearui.theme.Theme
@@ -17,7 +17,7 @@ import com.netonstream.privchat.ui.i18n.stickerLibraryStrings
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.clickable
 import com.tencent.kuikly.compose.foundation.layout.*
-import com.gearui.foundation.primitives.GearLazyRow
+import com.gearui.foundation.primitives.LazyRow
 import com.tencent.kuikly.compose.ui.Alignment
 import com.tencent.kuikly.compose.ui.Modifier
 import com.tencent.kuikly.compose.ui.platform.LocalFocusManager
@@ -153,7 +153,7 @@ private fun AccountStickerPanel(session: StickerSession, catalog: StickerCatalog
                     else if (query.isBlank()) PanelEmpty(labels.searchHint)
                     else if (result.packs.isEmpty() && result.stickers.isEmpty()) PanelEmpty(labels.emptySearch)
                     else Column(Modifier.fillMaxSize()) {
-                        if (result.packs.isNotEmpty()) GearLazyRow(Modifier.fillMaxWidth().height(60.dp), clearFocusOnDrag = false) {
+                        if (result.packs.isNotEmpty()) LazyRow(Modifier.fillMaxWidth().height(60.dp), clearFocusOnDrag = false) {
                             items(result.packs.size, key = { result.packs[it].packId }) { index ->
                                 val pack = result.packs[index]
                                 Row(Modifier.width(170.dp).fillMaxHeight().clickable {
@@ -174,7 +174,7 @@ private fun AccountStickerPanel(session: StickerSession, catalog: StickerCatalog
                     val store = section == StickerPanelSection.STORE
                     val packs = if (store) state.store.filter { storePackId == null || it.packId == storePackId } else state.installed
                     if (packs.isEmpty()) PanelEmpty(if (if (store) state.storeLoading else state.installedLoading) strings.loading else strings.noData)
-                    else GearLazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false, clearFocusOnDrag = false) {
+                    else LazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false, clearFocusOnDrag = false) {
                         items(packs.size, key = { packs[it].packId }) { index ->
                             val pack = packs[index]
                             PackCard(pack, state, language, manage = !store,
@@ -191,7 +191,7 @@ private fun AccountStickerPanel(session: StickerSession, catalog: StickerCatalog
             PanelIcon(Icons.magnifyingGlass, labels.search, StickerPanelTestTags.Search, section == StickerPanelSection.SEARCH) { section = StickerPanelSection.SEARCH }
             PanelIcon(Icons.smiley, labels.default, StickerPanelTestTags.Installed, section == StickerPanelSection.DEFAULT) { section = StickerPanelSection.DEFAULT }
             PanelIcon(Icons.heart, labels.favorites, StickerPanelTestTags.Favorites, section == StickerPanelSection.FAVORITES) { section = StickerPanelSection.FAVORITES }
-            GearLazyRow(Modifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically, clearFocusOnDrag = false) {
+            LazyRow(Modifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically, clearFocusOnDrag = false) {
                 val packs = state.installed.filter { it.packId != state.defaultPack?.packId }
                 items(packs.size, key = { packs[it].packId }) { index ->
                     val pack = packs[index]
@@ -279,7 +279,7 @@ private fun StickerGrid(stickers: List<CatalogSticker>, tag: String, modifier: M
         val cell = if (compact) 44f else 76f
         val columns = (maxWidth.value / cell).toInt().coerceIn(1, 10)
         val rows = remember(stickers, columns) { stickers.chunked(columns) }
-        GearLazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false, clearFocusOnDrag = false) {
+        LazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false, clearFocusOnDrag = false) {
             items(rows.size, key = { rows[it].first().stickerId }) { index ->
                 Row(Modifier.fillMaxWidth()) {
                     for (sticker in rows[index]) PublishedSticker(sticker,
