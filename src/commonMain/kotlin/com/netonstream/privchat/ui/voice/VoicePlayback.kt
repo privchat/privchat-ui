@@ -4,47 +4,62 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/**
- * 单路语音播放状态。UI 层用 [playingMessageId] 驱动气泡图标切换。
- */
-object VoicePlayback {
-    private val _playingMessageId = MutableStateFlow<ULong?>(null)
-    val playingMessageId: StateFlow<ULong?> = _playingMessageId.asStateFlow()
+/** One intent owns both the download and the native playback it starts. */
+internal class VoiceSession(
+    private val playNative: (String, () -> Unit, (String) -> Unit) -> Unit,
+    private val stopNative: () -> Unit,
+) {
+    private var generation = 0L
+    private val active = MutableStateFlow<ULong?>(null)
+    val playingMessageId = active.asStateFlow()
+    private val pending = MutableStateFlow<ULong?>(null)
+    val preparingMessageId = pending.asStateFlow()
 
-    /**
-     * 点击气泡：同一条消息再次点击 → 停止；不同条 → 停止旧的，播新的。
-     *
-     * @param source 本地绝对路径或 http(s) URL；为 null/blank 则直接忽略
-     */
-    fun toggle(messageId: ULong, source: String?) {
-        val current = _playingMessageId.value
-        if (current == messageId) {
-            VoicePlayerController.stop()
-            _playingMessageId.value = null
-            return
-        }
-        if (source.isNullOrBlank()) return
-
-        VoicePlayerController.stop()
-        _playingMessageId.value = messageId
-        VoicePlayerController.play(
-            source = source,
-            onComplete = {
-                if (_playingMessageId.value == messageId) {
-                    _playingMessageId.value = null
-                }
-            },
-            onError = {
-                if (_playingMessageId.value == messageId) {
-                    _playingMessageId.value = null
-                }
-            },
-        )
-    }
-
-    /** 外部强制停止（离开页面等场景使用）。 */
     fun stop() {
-        VoicePlayerController.stop()
-        _playingMessageId.value = null
+        generation++
+        pending.value = null
+        if (active.value != null) {
+            active.value = null
+            stopNative()
+        }
     }
+
+    fun toggle(id: ULong, source: String?) {
+        if (active.value == id) return stop()
+        if (source.isNullOrBlank()) return
+        stop()
+        start(id, source, generation)
+    }
+
+    suspend fun downloadAndPlay(id: ULong, download: suspend () -> String?) {
+        if (pending.value == id) return
+        stop()
+        val token = generation
+        pending.value = id
+        try {
+            val path = download()
+            if (token == generation && !path.isNullOrBlank()) start(id, path, token)
+        } finally {
+            if (token == generation) pending.value = null
+        }
+    }
+
+    private fun start(id: ULong, source: String, token: Long) {
+        active.value = id
+        fun finish() {
+            if (token == generation) active.value = null
+        }
+        playNative(source, ::finish) { finish() }
+    }
+}
+
+object VoicePlayback {
+    private val session = VoiceSession(VoicePlayerController::play, VoicePlayerController::stop)
+    val playingMessageId: StateFlow<ULong?> = session.playingMessageId
+    internal val preparingMessageId = session.preparingMessageId
+
+    fun toggle(messageId: ULong, source: String?) = session.toggle(messageId, source)
+    internal suspend fun downloadAndPlay(messageId: ULong, download: suspend () -> String?) =
+        session.downloadAndPlay(messageId, download)
+    fun stop() = session.stop()
 }

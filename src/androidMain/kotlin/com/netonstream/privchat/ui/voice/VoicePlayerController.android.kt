@@ -37,7 +37,7 @@ actual object VoicePlayerController {
         player = mp
         try {
             mp.setDataSource(source)
-            mp.setOnPreparedListener { it.start() }
+            mp.setOnPreparedListener { if (player === it) it.start() }
             mp.prepareAsync()
         } catch (e: Exception) {
             player = null

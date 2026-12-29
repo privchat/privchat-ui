@@ -45,6 +45,7 @@ object MediaDownloadManager {
 
     /** Clear message-id keyed state when the SDK switches account in place. */
     fun resetSessionState() {
+        com.netonstream.privchat.ui.voice.VoicePlayback.stop()
         _states.value = emptyMap()
     }
 

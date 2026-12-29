@@ -719,7 +719,11 @@ private fun VoiceContent(
         }.collectAsState(initial = VoicePlayback.playingMessageId.value == id).value
     }
     val scope = rememberCoroutineScope()
-    var preparing by remember(message.id) { mutableStateOf(false) }
+    val preparing = key(id) {
+        remember(id) {
+            VoicePlayback.preparingMessageId.map { it == id }.distinctUntilChanged()
+        }.collectAsState(initial = VoicePlayback.preparingMessageId.value == id).value
+    }
 
     val bubbleShape = RoundedCornerShape(
         topStart = if (isSelf) 16.dp else 4.dp,
@@ -744,11 +748,8 @@ private fun VoiceContent(
                 }
                 // 还没下过：先下载再播。期间喇叭显示"准备中"，而不是点了没反应。
                 if (preparing) return@clickable
-                preparing = true
                 scope.launch {
-                    val path = awaitLocalMediaPath(message)
-                    preparing = false
-                    if (path != null) VoicePlayback.toggle(message.id, path)
+                    VoicePlayback.downloadAndPlay(id) { awaitLocalMediaPath(message) }
                 }
             }
             .padding(horizontal = 12.dp, vertical = 10.dp),
