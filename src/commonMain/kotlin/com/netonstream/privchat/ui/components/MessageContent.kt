@@ -6,9 +6,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.key
-import com.gearui.components.progress.CircularProgress
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import com.tencent.kuikly.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.rememberUpdatedState
 import com.netonstream.privchat.sdk.dto.MessageEntry
 import com.netonstream.privchat.sdk.dto.MessageTextEntity
 import com.netonstream.privchat.sdk.dto.MessageTextEntityType
@@ -41,16 +44,8 @@ import com.gearui.foundation.typography.IconSizes
 import com.gearui.components.image.Image
 import com.gearui.components.image.ImageFit
 import com.gearui.components.image.ImageShape
-import com.gearui.components.loading.Loading
-import com.gearui.components.loading.LoadingSize
 import com.gearui.primitives.HorizontalSpacer
 import com.gearui.primitives.VerticalSpacer
-import com.tencent.kuikly.compose.animation.core.LinearEasing
-import com.tencent.kuikly.compose.animation.core.RepeatMode
-import com.tencent.kuikly.compose.animation.core.animateFloat
-import com.tencent.kuikly.compose.animation.core.infiniteRepeatable
-import com.tencent.kuikly.compose.animation.core.rememberInfiniteTransition
-import com.tencent.kuikly.compose.animation.core.tween
 import com.tencent.kuikly.compose.coil3.rememberAsyncImagePainter
 import com.tencent.kuikly.compose.foundation.background
 import com.tencent.kuikly.compose.foundation.clickable
@@ -73,13 +68,6 @@ import com.tencent.kuikly.compose.ui.text.style.TextDecoration
 import com.tencent.kuikly.compose.ui.unit.dp
 import com.gearui.foundation.primitives.StyledText
 import com.netonstream.privchat.ui.media.awaitLocalMediaPath
-import com.tencent.kuikly.compose.foundation.Canvas
-import com.tencent.kuikly.compose.ui.geometry.CornerRadius
-import com.tencent.kuikly.compose.ui.geometry.Offset
-import com.tencent.kuikly.compose.ui.geometry.Size
-import com.tencent.kuikly.compose.ui.graphics.Path
-import com.tencent.kuikly.compose.ui.graphics.StrokeCap
-import com.tencent.kuikly.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
@@ -447,24 +435,9 @@ internal fun validTextEntities(
 }
 
 @Composable
-private fun rememberDownloadState(id: ULong): MediaDownloadState = key(id) {
-    remember(id) { MediaDownloadManager.observe(id) }
-        .collectAsState(initial = MediaDownloadManager.stateFor(id)).value
-}
-
-@Composable
 private fun DownloadIndicator(state: MediaDownloadState) {
     if (state is MediaDownloadState.Downloading) {
-        val total = state.total
-        if (total == null || total == 0uL) {
-            Loading(size = LoadingSize.SMALL, color = Color.White)
-        } else {
-            CircularProgress(
-                progress = state.bytes.toFloat() / total.toFloat(),
-                size = 34.dp, strokeWidth = 2.dp, showLabel = false, animated = false,
-                indicatorColor = Color.White, trackColor = Color.White.copy(alpha = 0.25f),
-            )
-        }
+        AttachmentProgress(state, compact = true)
     }
     val icon = when (state) {
         is MediaDownloadState.Downloading -> Icons.pause
@@ -739,8 +712,12 @@ private fun VoiceContent(
     val duration = parsed.duration ?: 0
     val width = voiceBubbleWidthDp(duration).dp
 
-    val playing by VoicePlayback.playingMessageId.collectAsState()
-    val isPlaying = playing == message.id
+    val id = message.id
+    val isPlaying = key(id) {
+        remember(id) {
+            VoicePlayback.playingMessageId.map { it == id }.distinctUntilChanged()
+        }.collectAsState(initial = VoicePlayback.playingMessageId.value == id).value
+    }
     val scope = rememberCoroutineScope()
     var preparing by remember(message.id) { mutableStateOf(false) }
 
@@ -800,30 +777,7 @@ private fun VoiceContent(
 
 private enum class WaveFacing { LEFT, RIGHT }
 
-// Static voice rows must not keep the frame clock running.
-@Composable
-private fun playingVoiceArcs(): Int {
-    val transition = rememberInfiniteTransition(label = "voice-speaker")
-    val step by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 3f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "voice-speaker-step",
-    )
-    return step.toInt().coerceIn(0, 2) + 1
-}
-
-/**
- * 微信那个喇叭：一个小喇叭体 + 三道同心弧。
- *
- * 🔴 弧的半径必须留在画布里。第一版按画布宽度的 0.34/0.54/0.74 取半径、圆心又在偏右，
- * 最外两道直接画到画布外被裁掉，屏幕上只剩一个点——UI 走查时看着像个残缺的月牙。
- * 这里所有坐标都按固定的 18dp 画布写死，圆心固定在左侧 6dp 处，最大半径 9.5dp，
- * 6+9.5 < 18 才画得下。
- */
+// Three discrete states per 1.2 s cycle. No frame clock while stopped or preparing.
 @Composable
 private fun VoiceSpeakerIcon(
     isPlaying: Boolean,
@@ -831,55 +785,31 @@ private fun VoiceSpeakerIcon(
     tint: Color,
     facing: WaveFacing,
 ) {
-    val litArcs = when {
-        preparing -> 1
-        isPlaying -> playingVoiceArcs()
-        // 停止态三道全亮：静止的喇叭也要看得出是"声音"，缺格子像是画坏了。
-        else -> 3
-    }
-
-    Canvas(modifier = Modifier.size(18.dp)) {
-        val unit = size.width / 18f          // 画布按 18dp 设计，这里换算成像素
-        val mirror = facing == WaveFacing.LEFT
-        fun x(v: Float) = if (mirror) size.width - v * unit else v * unit
-        val cy = size.height / 2f
-
-        // 喇叭体：竖条 + 向开口方向张开的梯形
-        val bodyLeft = if (mirror) x(3.5f) else x(1f)
-        drawRoundRect(
-            color = tint,
-            topLeft = Offset(bodyLeft, cy - 3.5f * unit),
-            size = Size(2.5f * unit, 7f * unit),
-            cornerRadius = CornerRadius(0.8f * unit, 0.8f * unit),
-        )
-        val horn = Path().apply {
-            moveTo(x(3f), cy - 3.5f * unit)
-            lineTo(x(6f), cy - 6f * unit)
-            lineTo(x(6f), cy + 6f * unit)
-            lineTo(x(3f), cy + 3.5f * unit)
-            close()
-        }
-        drawPath(horn, tint)
-
-        // 三道弧：圆心贴着喇叭口，半径 4/6.75/9.5，最外一道正好落在画布内。
-        val centerX = x(6f)
-        repeat(3) { index ->
-            val radius = (4f + 2.75f * index) * unit
-            val alpha = if (index < litArcs) 1f else 0.22f
-            drawArc(
-                color = tint.copy(alpha = alpha),
-                // 0° 指向右；开口向右画 -48°..48°，向左时整体转到 132°..228°。
-                startAngle = if (mirror) 132f else -48f,
-                sweepAngle = 96f,
-                useCenter = false,
-                topLeft = Offset(centerX - radius, cy - radius),
-                size = Size(radius * 2, radius * 2),
-                style = Stroke(width = 1.3f * unit, cap = StrokeCap.Round),
-            )
+    val icon = when {
+        preparing -> Icons.speakerNone
+        !isPlaying -> Icons.speakerHigh
+        else -> {
+            var step by remember { mutableStateOf(0) }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(400)
+                    step = (step + 1) % 3
+                }
+            }
+            when (step) {
+                0 -> Icons.speakerNone
+                1 -> Icons.speakerLow
+                else -> Icons.speakerHigh
+            }
         }
     }
+    Icon(
+        icon,
+        modifier = if (facing == WaveFacing.LEFT) Modifier.graphicsLayer { scaleX = -1f } else Modifier,
+        size = 18.dp,
+        tint = tint,
+    )
 }
-
 
 /**
  * 文件消息：左侧图标按钮即为下载/暂停/恢复控件，Telegram 风格。
