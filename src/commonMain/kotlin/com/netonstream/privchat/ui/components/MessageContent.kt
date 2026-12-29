@@ -6,6 +6,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
+import com.gearui.components.progress.CircularProgress
 import com.netonstream.privchat.sdk.dto.MessageEntry
 import com.netonstream.privchat.sdk.dto.MessageTextEntity
 import com.netonstream.privchat.sdk.dto.MessageTextEntityType
@@ -443,94 +446,48 @@ internal fun validTextEntities(
         }
 }
 
-/**
- * Telegram 风格的附件下载气泡包装。
- *
- * UI 规则：
- * - 已下载（localMediaPath 非空）：无遮罩，点击用 MediaOpener 打开；
- * - 未下载（Idle / Failed）：覆盖半透明圆形按钮显示 ↓ / ↻，点击触发 start；
- * - 下载中（Downloading）：覆盖圆形按钮显示 × + 百分比，点击触发 pause；
- * - 暂停（Paused）：覆盖圆形按钮显示 ↓ + 百分比，点击触发 resume。
- *
- * 下载完成后 SDK 会发 `media_download_state_changed(done)` + 刷新消息条目，
- * 新的 localMediaPath 写回后本 composable 会自动回到"无遮罩"分支。
- */
 @Composable
-private fun MediaDownloadBubble(
-    message: MessageEntry,
-    onOpen: ((String) -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
-    val downloadStates by MediaDownloadManager.states.collectAsState()
-    val state = downloadStates[message.id] ?: MediaDownloadState.Idle
-
-    LaunchedEffect(message.localMediaPath) {
-        MediaDownloadManager.clearIfDone(message.id, message.localMediaPath)
-    }
-
-    val hasLocal = !message.localMediaPath.isNullOrBlank()
-    val showOverlay = !hasLocal && state !is MediaDownloadState.Done
-
-    fun openLocal(path: String) {
-        if (onOpen != null) onOpen(path) else MediaOpener.open(path, message.mimeType)
-    }
-
-    Box(
-        modifier = Modifier.clickable {
-            when {
-                hasLocal -> openLocal(message.localMediaPath!!)
-                state is MediaDownloadState.Done -> openLocal(state.path)
-                state is MediaDownloadState.Downloading -> MediaDownloadManager.pause(message.id)
-                state is MediaDownloadState.Paused -> MediaDownloadManager.resume(message.id)
-                else -> MediaDownloadManager.start(message)
-            }
-        }
-    ) {
-        content()
-        if (showOverlay) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.25f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                DownloadBadge(state = state)
-            }
-        }
-    }
+private fun rememberDownloadState(id: ULong): MediaDownloadState = key(id) {
+    remember(id) { MediaDownloadManager.observe(id) }
+        .collectAsState(initial = MediaDownloadManager.stateFor(id)).value
 }
 
 @Composable
-private fun DownloadBadge(state: MediaDownloadState) {
+private fun DownloadIndicator(state: MediaDownloadState) {
+    if (state is MediaDownloadState.Downloading) {
+        val total = state.total
+        if (total == null || total == 0uL) {
+            Loading(size = LoadingSize.SMALL, color = Color.White)
+        } else {
+            CircularProgress(
+                progress = state.bytes.toFloat() / total.toFloat(),
+                size = 34.dp, strokeWidth = 2.dp, showLabel = false, animated = false,
+                indicatorColor = Color.White, trackColor = Color.White.copy(alpha = 0.25f),
+            )
+        }
+    }
     val icon = when (state) {
-        is MediaDownloadState.Downloading -> "×"
-        is MediaDownloadState.Paused -> "↓"
-        is MediaDownloadState.Failed -> "↻"
-        else -> "↓"
+        is MediaDownloadState.Downloading -> Icons.pause
+        is MediaDownloadState.Failed -> Icons.arrowClockwise
+        else -> Icons.downloadSimple
     }
-    val percent = when (state) {
-        is MediaDownloadState.Downloading -> percentText(state.bytes, state.total)
-        is MediaDownloadState.Paused -> percentText(state.bytes, state.total)
-        else -> null
-    }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color.Black.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (state is MediaDownloadState.Downloading) {
-                Loading(size = LoadingSize.SMALL, color = Color.White)
-            }
-            Text(text = icon, style = Theme.typography.titleMedium, color = Color.White)
-        }
-        if (percent != null) {
-            VerticalSpacer(4.dp)
-            Text(text = percent, style = Theme.typography.label, color = Color.White)
-        }
+    Icon(icon, size = 20.dp, tint = Color.White)
+}
+
+// Downloads can replace a row without changing its id. Keep the gesture in flight,
+// but resolve both the preview target and menu callbacks at dispatch time.
+@Composable
+private fun mediaGestures(message: MessageEntry, onPreview: ((MessageEntry) -> Unit)?): Modifier {
+    val menuTrigger = LocalMessageMenuTrigger.current
+    if (onPreview == null && menuTrigger == null) return Modifier
+    val currentMessage by rememberUpdatedState(message)
+    val preview by rememberUpdatedState(onPreview)
+    val menu by rememberUpdatedState(menuTrigger)
+    return Modifier.pointerInput(message.id) {
+        detectTapGestures(
+            onTap = { preview?.invoke(currentMessage) },
+            onLongPress = { menu?.invoke() },
+        )
     }
 }
 
@@ -545,7 +502,7 @@ private fun percentText(bytes: ULong, total: ULong?): String? {
  * 图片消息
  *
  * 气泡里显示缩略图（本地 thumb > 本地 payload > 远程 thumb > 远程原图）；
- * 点击走 [onImagePreview] 进入全屏预览页查看大图，不经过 MediaDownloadBubble。
+ * 点击走 [onImagePreview] 进入全屏预览页查看大图。
  * 预览页优先使用本地原图，否则交给远程 URL（由 Coil 异步解码）。
  */
 /**
@@ -628,17 +585,7 @@ private fun ImageContent(
     }
 
     // UX-2：图片气泡点击预览 + 长按弹菜单。二合一 detectTapGestures 避免与外层长按冲突。
-    val menuTrigger = LocalMessageMenuTrigger.current
-    val gestureMod = if (onImagePreview != null || menuTrigger != null) {
-        Modifier.pointerInput(message.id) {
-            detectTapGestures(
-                onTap = { onImagePreview?.invoke(message) },
-                onLongPress = { menuTrigger?.invoke() },
-            )
-        }
-    } else {
-        Modifier
-    }
+    val gestureMod = mediaGestures(message, onImagePreview)
 
     Box(
         modifier = gestureMod
@@ -703,17 +650,7 @@ private fun VideoContent(
     }
 
     // UX-2：视频气泡点击预览 + 长按弹菜单。
-    val menuTrigger = LocalMessageMenuTrigger.current
-    val gestureMod = if (onVideoPreview != null || menuTrigger != null) {
-        Modifier.pointerInput(message.id) {
-            detectTapGestures(
-                onTap = { onVideoPreview?.invoke(message) },
-                onLongPress = { menuTrigger?.invoke() },
-            )
-        }
-    } else {
-        Modifier
-    }
+    val gestureMod = mediaGestures(message, onVideoPreview)
 
     Box(
         modifier = gestureMod
@@ -954,10 +891,9 @@ private fun FileContent(
     textColor: Color,
     secondaryTextColor: Color,
 ) {
-    val downloadStates by MediaDownloadManager.states.collectAsState()
-    val state = downloadStates[message.id] ?: MediaDownloadState.Idle
+    val state = rememberDownloadState(message.id)
 
-    LaunchedEffect(message.localMediaPath) {
+    LaunchedEffect(message.id, message.localMediaPath) {
         MediaDownloadManager.clearIfDone(message.id, message.localMediaPath)
     }
 
@@ -1002,14 +938,6 @@ private fun FileLeadingBadge(
     hasLocal: Boolean,
     state: MediaDownloadState,
 ) {
-    val icon = when {
-        hasLocal -> "📄"
-        state is MediaDownloadState.Done -> "📄"
-        state is MediaDownloadState.Downloading -> "×"
-        state is MediaDownloadState.Paused -> "↓"
-        state is MediaDownloadState.Failed -> "↻"
-        else -> "↓"
-    }
     val bgColor = if (hasLocal || state is MediaDownloadState.Done) {
         Color.Transparent
     } else {
@@ -1022,14 +950,11 @@ private fun FileLeadingBadge(
             .background(bgColor),
         contentAlignment = Alignment.Center,
     ) {
-        if (state is MediaDownloadState.Downloading) {
-            Loading(size = LoadingSize.SMALL, color = Color.White)
+        if (hasLocal || state is MediaDownloadState.Done) {
+            Icon(Icons.file, size = 24.dp, tint = Theme.colors.foreground)
+        } else {
+            DownloadIndicator(state)
         }
-        Text(
-            text = icon,
-            style = Theme.typography.titleMedium,
-            color = if (hasLocal || state is MediaDownloadState.Done) Theme.colors.foreground else Color.White,
-        )
     }
 }
 

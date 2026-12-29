@@ -1,5 +1,8 @@
 package com.netonstream.privchat.ui.media
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,13 +24,15 @@ sealed class MediaDownloadState {
  * 附件下载 UI 侧状态仓库 + 控制器路由。
  *
  * - 状态来源于 SDK 的 `media_download_state_changed` 事件，App 层订阅 SDK 事件流后调用
- *   [onSdkEvent] 把事件喂给本仓库；UI 只订阅 [states] 即可。
+ *   [onSdkEvent] 把事件喂给本仓库；单行 UI 使用 [observe]。
  * - 点击气泡触发的 start/pause/resume/cancel 统一走 [Controller]，由 App 层在 SDK 初始化时
  *   [setController] 注入，控制器内部直接调用 SDK API。
  */
 object MediaDownloadManager {
     private val _states = MutableStateFlow<Map<ULong, MediaDownloadState>>(emptyMap())
     val states: StateFlow<Map<ULong, MediaDownloadState>> = _states.asStateFlow()
+
+    fun observe(messageId: ULong): Flow<MediaDownloadState> = states.forMessage(messageId)
 
     private var controller: Controller? = null
 
@@ -52,7 +57,6 @@ object MediaDownloadManager {
         if (payload.type.lowercase() != "media_download_state_changed") return
         val messageId = payload.messageId
         val kind = payload.mediaDownloadStateKind
-        println("[MediaDownloadManager] onSdkEvent messageId=$messageId kind=$kind bytes=${payload.mediaDownloadBytes} total=${payload.mediaDownloadTotal} path=${payload.mediaDownloadPath} err=${payload.errorCode}/${payload.reason}")
         if (messageId == null || kind == null) return
         val next: MediaDownloadState = when (kind.lowercase()) {
             "idle" -> MediaDownloadState.Idle
@@ -128,3 +132,6 @@ object MediaDownloadManager {
         fun cancel(messageId: ULong)
     }
 }
+
+internal fun Flow<Map<ULong, MediaDownloadState>>.forMessage(id: ULong): Flow<MediaDownloadState> =
+    map { it[id] ?: MediaDownloadState.Idle }.distinctUntilChanged()
