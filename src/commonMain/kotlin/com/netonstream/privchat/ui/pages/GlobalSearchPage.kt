@@ -13,7 +13,7 @@ import com.gearui.components.cell.Cell
 import com.gearui.components.empty.EmptyState
 import com.gearui.components.navbar.NavBar
 import com.gearui.components.searchbar.SearchBar
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Text
 import com.gearui.foundation.typography.resolveFontFamily
 import com.gearui.theme.Theme
@@ -229,7 +229,7 @@ fun GlobalSearchPage(
             val visibleGroups = if (drill == SearchDrill.GROUPS) groupHits else groupHits.take(overviewCap)
             val visibleHits = if (drill == SearchDrill.MESSAGES) hits else hits.take(overviewCap)
 
-            GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
                 // 钻取态（某一组全量 / 某会话的命中）原来靠返回箭头逐级退；箭头去掉后用文字链接回到总览。
                 // 改关键词也会回到总览（onValueChange 清钻取）。
                 if (drill != null || channelDrill != null) {

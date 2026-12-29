@@ -5,7 +5,7 @@ import com.gearui.components.button.Button
 import com.gearui.components.button.ButtonSize
 import com.gearui.components.icon.*
 import com.gearui.components.input.Input
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Icon
 import com.gearui.foundation.primitives.Text
 import com.gearui.theme.Theme
@@ -174,7 +174,7 @@ private fun AccountStickerPanel(session: StickerSession, catalog: StickerCatalog
                     val store = section == StickerPanelSection.STORE
                     val packs = if (store) state.store.filter { storePackId == null || it.packId == storePackId } else state.installed
                     if (packs.isEmpty()) PanelEmpty(if (if (store) state.storeLoading else state.installedLoading) strings.loading else strings.noData)
-                    else GearLazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false) {
+                    else LazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false) {
                         items(packs.size, key = { packs[it].packId }) { index ->
                             val pack = packs[index]
                             PackCard(pack, state, language, manage = !store,
@@ -279,7 +279,7 @@ private fun StickerGrid(stickers: List<CatalogSticker>, tag: String, modifier: M
         val cell = if (compact) 44f else 76f
         val columns = (maxWidth.value / cell).toInt().coerceIn(1, 10)
         val rows = remember(stickers, columns) { stickers.chunked(columns) }
-        GearLazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false) {
+        LazyColumn(Modifier.fillMaxSize(), avoidKeyboard = false) {
             items(rows.size, key = { rows[it].first().stickerId }) { index ->
                 Row(Modifier.fillMaxWidth()) {
                     for (sticker in rows[index]) PublishedSticker(sticker,

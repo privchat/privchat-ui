@@ -131,7 +131,7 @@ token，不 fork、不改皮。
 
 - **组件**：`NavBar`、`Tabs`、`Input`、`AutoResizeTextarea`、`Button`、`Checkbox`、`Switch`、
   `Cell`、`SearchBar`、`SwipeCell`、`Swiper`、`ActionSheet`、`Dialog` / `ConfirmDialog`、
-  `ContextMenu`、`Toast`、`Loading`、`EmptyState`、`GearImage`、`Icons`——全仓 176 处
+  `ContextMenu`、`Toast`、`Loading`、`EmptyState`、`Image`、`Icons`——全仓 176 处
   `com.gearui.components` import。聊天特有的部件（消息气泡、操作菜单、带在线点的头像、
   媒体缩略图、语音条）都是拿这些拼的，不是从零写的。
 - **用 token 不用字面量**：颜色取 `Theme.colors`，字体取 `Typography`，间距取 `Spacing`，

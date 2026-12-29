@@ -4,7 +4,7 @@ import androidx.compose.runtime.*
 import com.gearui.components.bottomsheet.BottomSheet
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.foundation.layout.Spacing
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Text
 import com.gearui.theme.Theme
 import com.netonstream.privchat.sdk.dto.MessageReadUserView
@@ -110,7 +110,7 @@ fun ReadReceiptsSheet(
                 )
             }
         } else {
-            GearLazyColumn(modifier = Modifier.fillMaxWidth().height(360.dp)) {
+            LazyColumn(modifier = Modifier.fillMaxWidth().height(360.dp)) {
                 items(readers.size) { index ->
                     val reader = readers[index]
                     ReaderRow(reader)

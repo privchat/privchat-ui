@@ -14,7 +14,7 @@ import com.netonstream.privchat.ui.components.SelectionDot
 import com.netonstream.privchat.ui.components.HighlightedText
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.components.cell.Cell
 import com.gearui.components.checkbox.Checkbox
 import com.gearui.components.checkbox.CheckboxSize
@@ -140,7 +140,7 @@ fun GroupInvitePage(
                 )
             }
         } else {
-            GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(filtered.size) { idx ->
                     val friend = filtered[idx]
                     val isSelected = selected.containsKey(friend.userId)

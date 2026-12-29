@@ -21,7 +21,7 @@ import com.netonstream.privchat.ui.i18n.PrivChatI18n
 import com.gearui.foundation.primitives.Text
 import com.tencent.kuikly.compose.ui.graphics.Color
 import com.gearui.foundation.avatar.AvatarSizeTokens
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.components.cell.Cell
 import com.gearui.components.empty.EmptyState
 import com.gearui.components.navbar.NavBar
@@ -186,7 +186,7 @@ fun GroupMembersPage(
                 )
             }
         } else {
-            GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
                 items(results.size) { index ->
                     val (member, hit) = results[index]
                     val swipeState = rememberSwipeCellState()

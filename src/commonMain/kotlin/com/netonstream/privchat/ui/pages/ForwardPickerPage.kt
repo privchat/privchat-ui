@@ -11,7 +11,7 @@ import com.netonstream.privchat.ui.models.displayName
 import com.netonstream.privchat.ui.models.hasLocalHistory
 import com.gearui.theme.Theme
 import com.gearui.foundation.primitives.Text
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.runtime.LocalRuntimeEnvironment
 import com.gearui.components.navbar.NavBar
@@ -197,7 +197,7 @@ fun ForwardPickerPage(
                     )
                 }
             } else {
-                GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
                     if (filteredRecent.isNotEmpty()) {
                         item { SectionHeader(strings.forwardSectionRecent) }
                         items(filteredRecent.size) { i ->

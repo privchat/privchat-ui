@@ -155,7 +155,7 @@ restyle them.
 - **Components**: `NavBar`, `Tabs`, `Input`, `AutoResizeTextarea`, `Button`,
   `Checkbox`, `Switch`, `Cell`, `SearchBar`, `SwipeCell`, `Swiper`,
   `ActionSheet`, `Dialog` / `ConfirmDialog`, `ContextMenu`, `Toast`,
-  `Loading`, `EmptyState`, `GearImage`, `Icons` — 176 imports from
+  `Loading`, `EmptyState`, `Image`, `Icons` — 176 imports from
   `com.gearui.components` across the codebase. Chat-specific pieces (message
   bubbles, the actions menu, the avatar with presence dot, media thumbnails,
   voice bars) are composed from those rather than written from scratch.

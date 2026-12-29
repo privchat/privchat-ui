@@ -1,7 +1,7 @@
 package com.netonstream.privchat.ui.emoji
 
 import androidx.compose.runtime.*
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.foundation.primitives.Text
 import com.gearui.theme.Theme
 import com.netonstream.privchat.ui.i18n.PrivChatI18n
@@ -55,7 +55,7 @@ fun AppleEmojiPicker(
             val entries = remember(catalog, selectedId) { catalog.entriesIn(selectedId.orEmpty()) }
             val rows = remember(entries, columns) { entries.chunked(columns) }
             key(catalog, selectedId, columns) {
-                GearLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(3.dp), avoidKeyboard = false) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(3.dp), avoidKeyboard = false) {
                     items(rows.size, key = { rows[it].first().unicode }) { index ->
                         Row(Modifier.fillMaxWidth()) {
                             for (entry in rows[index]) {

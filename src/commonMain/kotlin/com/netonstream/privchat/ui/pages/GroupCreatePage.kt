@@ -19,7 +19,7 @@ import com.gearui.foundation.avatar.AvatarSizeTokens
 import com.gearui.foundation.primitives.Text
 import com.tencent.kuikly.compose.foundation.layout.Row
 import com.gearui.primitives.HorizontalSpacer
-import com.gearui.foundation.primitives.GearLazyColumn
+import com.gearui.foundation.primitives.LazyColumn
 import com.gearui.components.navbar.NavBar
 import com.gearui.components.cell.Cell
 import com.gearui.components.checkbox.Checkbox
@@ -143,7 +143,7 @@ fun GroupCreatePage(
                 )
             }
         } else {
-            GearLazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
                 item {
                 CellGroup(
                     items = filtered,

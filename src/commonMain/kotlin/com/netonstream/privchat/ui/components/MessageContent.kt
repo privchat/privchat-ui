@@ -35,7 +35,7 @@ import com.gearui.foundation.primitives.Text
 import com.gearui.components.icon.Icons
 import com.gearui.foundation.primitives.Icon
 import com.gearui.foundation.typography.IconSizes
-import com.gearui.components.image.GearImage
+import com.gearui.components.image.Image as UiImage
 import com.gearui.components.image.ImageFit
 import com.gearui.components.image.ImageShape
 import com.gearui.components.loading.Loading
@@ -659,7 +659,7 @@ private fun ImageContent(
         } else {
             // 没有本地资源:类型化占位,文案走 i18n(不硬编码中文)。
             // 绝不留空气泡——空白让用户以为消息坏了,占位至少说明"这是一张图"。
-            GearImage(
+            UiImage(
                 painter = null,
                 placeholderText = PrivChatI18n.strings.previewImage,
                 fit = ImageFit.COVER,
